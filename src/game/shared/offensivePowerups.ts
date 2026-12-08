@@ -19,6 +19,25 @@ export interface PowerupProjectile extends PowerupPoint {
   /** Ordered corner positions, outgoing headings, and missile ages in milliseconds for replay. */
   turns: Array<PowerupPoint & { elapsedMs: number; angle: number }>;
 }
+export type MissilePose = Pick<PowerupProjectile, 'x' | 'y' | 'angle' | 'elapsedMs'>;
+
+/** Samples the recorded corridor segments at a missile age, turning at each corner's exact position. */
+export function sampleMissilePose(previous: MissilePose, current: MissilePose & Pick<PowerupProjectile, 'turns'>, elapsedMs: number): MissilePose {
+  const age = Math.max(previous.elapsedMs, Math.min(current.elapsedMs, elapsedMs));
+  let from = previous;
+  let to: MissilePose = current;
+  for (const turn of current.turns) {
+    if (turn.elapsedMs < previous.elapsedMs) continue;
+    if (turn.elapsedMs > age) { to = turn; break; }
+    from = turn;
+  }
+  if (age === current.elapsedMs) from = current;
+  const span = to.elapsedMs - from.elapsedMs;
+  const fraction = span > 0 ? (age - from.elapsedMs) / span : 0;
+  return { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction,
+    angle: from.angle, elapsedMs: age };
+}
+
 export interface PowerupEffect extends PowerupPoint {
   id: number; ownerId: string; kind: PowerupKind;
   role: 'attack' | 'launch' | 'impact' | 'collection';

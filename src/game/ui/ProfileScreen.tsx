@@ -109,7 +109,7 @@ export function ProfileBody({ session }: { session: GameSession }) {
                     Retry cloud save
                 </MenuButton>
             )}
-            <MenuColumns>
+            <MenuColumns key={mode}>
                 <RecordSection title="TOP SCORES" records={topRecords} />
                 <RecordSection title="RECENT RUNS" records={recentRecords} recent />
             </MenuColumns>
@@ -144,7 +144,7 @@ function RecordSection({
     recent?: boolean;
 }) {
     return (
-        <section>
+        <section className="packet-content-enter">
             <h2 className="packet-record-heading mt-0">{title}</h2>
             {records.length === 0 ? (
                 <p className="packet-copy">No runs yet. Your next signal starts here.</p>

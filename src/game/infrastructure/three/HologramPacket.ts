@@ -4,7 +4,7 @@ import {
   PlaneGeometry, Quaternion, Vector3,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { resolvePacketScoreTier, type PacketScoreTier } from './PacketScoreEffects';
+import { PACKET_SCORE_TIERS, packetScoreStep } from './PacketScoreEffects';
 import { StateTransition } from './StateTransition';
 import type { PowerupPose } from './PowerupAssets';
 
@@ -72,7 +72,14 @@ export class HologramPacket {
   private readonly glitchCenter = { value: 0 };
   private readonly viewCenter = new Vector3();
   private readonly motion = new Vector3();
+  private readonly presentedMotion = new Vector3();
   private readonly viewMotion = new Vector3();
+  private readonly gazeX = new StateTransition(0.09);
+  private readonly gazeZ = new StateTransition(0.09);
+  private readonly motionStrength = new StateTransition(0.12);
+  private readonly boostTransition = new StateTransition(0.08);
+  private readonly scoreTransition = new StateTransition(0.18);
+  private readonly warningTransition = new StateTransition(0.12);
   private readonly inverseRoot = new Quaternion();
   private readonly cameraRotation = new Quaternion();
   private readonly powerTransition = new StateTransition(0.32);
@@ -83,6 +90,10 @@ export class HologramPacket {
   private readonly pickupColor = new Color();
   private frame = 0;
   private trailOpacity = 0;
+  private smoothMotionStrength = false;
+  private lastSampleTime = 0;
+  private accelerated = false;
+  private boostedSeconds = 0;
   private deathProgress: number | null = null;
   private laserImpact: PacketLaserImpact | null = null;
   private readonly impactOffset = new Vector3();
@@ -90,7 +101,7 @@ export class HologramPacket {
   private powerWarning = false;
   private powerAmount: number | undefined;
   private enemyEatProgress: number | null = null;
-  private scoreTier: PacketScoreTier | null = null;
+  private scoreStep: number | null = null;
   private boosting = false;
   private boostReducedMotion = false;
   private castPose: PowerupPose | null = null;
@@ -289,27 +300,47 @@ export class HologramPacket {
     this.sample(0);
   }
 
-  /** Samples score-controlled binary details, boost glow and sparks, power, casting, and directional laser death without advancing gameplay or moving its root; identity colors and angry-eye placement remain unchanged outside the hit flash. */
-  sample(timeSeconds: number): void {
+  /**
+   * Samples the cosmetic pose on its owner's clock, including interrupted gaze, boost and score changes.
+   * @param direct - Resolve the selected appearance immediately when seeking an authored preview.
+   */
+  sample(timeSeconds: number, direct = false): void {
     if (this.disposed) return;
     this.laserImpact = laserImpacts.get(this.group) ?? null;
     const time = Math.max(0, timeSeconds);
-    const tier = this.scoreTier;
-    const boost = this.boosting && this.deathProgress === null;
-    const animatedBoost = boost && !this.boostReducedMotion;
-    const boostPulse = animatedBoost ? 0.84 + Math.sin(time * 18) * 0.16 : 1;
-    const glowOpacity = Math.max(tier?.glowOpacity ?? 0, boost ? 0.95 : 0);
-    const glowScale = Math.max(tier?.glowScale ?? 1, boost ? 1.9 : 1)
-      * (boost ? animatedBoost ? 1 + Math.sin(time * 18) * 0.1 : 1 : 1 + Math.sin(time * 2.2) * 0.025);
+    const seek = direct || time < this.lastSampleTime;
+    const boostTarget = Number(this.boosting && this.deathProgress === null);
+    const boost = seek || this.boostReducedMotion || this.deathProgress !== null
+      ? this.boostTransition.reset(boostTarget) : this.boostTransition.sample(boostTarget, time);
+    const animatedBoost = this.boostReducedMotion ? 0 : boost;
+    // Only time spent boosting speeds up the existing loops, preserving their phase at either edge.
+    if (seek) this.boostedSeconds = boostTarget && !this.boostReducedMotion ? time : 0;
+    else if (this.accelerated) this.boostedSeconds += time - this.lastSampleTime;
+    this.accelerated = !!boostTarget && !this.boostReducedMotion;
+    this.lastSampleTime = time;
+    const boostPulse = this.boostReducedMotion ? 1 : 0.84 + Math.sin(time * 18) * 0.16;
+    const step = seek ? this.scoreTransition.reset(this.scoreStep ?? 0) : this.scoreTransition.sample(this.scoreStep ?? 0, time);
+    const from = PACKET_SCORE_TIERS[Math.floor(step)];
+    const to = PACKET_SCORE_TIERS[Math.min(Math.ceil(step), PACKET_SCORE_TIERS.length - 1)];
+    const weight = step % 1;
+    const solo = this.scoreStep === null;
+    const tierGlow = MathUtils.lerp(from.glowOpacity, to.glowOpacity, weight);
+    const tierScale = MathUtils.lerp(from.glowScale, to.glowScale, weight);
+    const glowOpacity = MathUtils.lerp(tierGlow, 0.95, boost);
+    const glowScale = MathUtils.lerp(tierScale * (1 + Math.sin(time * 2.2) * 0.025),
+      1.9 * (1 + (this.boostReducedMotion ? 0 : Math.sin(time * 18) * 0.1)), boost);
     this.scoreGlow.visible = glowOpacity > 0 && this.deathProgress === null;
-    this.scoreGlow.material.opacity = glowOpacity * (boost ? boostPulse : 0.92 + Math.sin(time * 2.2) * 0.08);
+    this.scoreGlow.material.opacity = glowOpacity * MathUtils.lerp(0.92 + Math.sin(time * 2.2) * 0.08, boostPulse, boost);
     this.scoreGlow.scale.set(9.4 * glowScale, 8.2 * glowScale, 1);
     const pickup = this.deathProgress === null ? this.frame / 3 : 0;
+    const powerTarget = Number(this.powered || this.enemyEatProgress !== null);
     const hunter = this.deathProgress === null
-      ? this.powerTransition.sample(Number(this.powered || this.enemyEatProgress !== null), time, this.powerAmount)
+      ? this.powerTransition.sample(powerTarget, time, this.powerAmount ?? (seek ? powerTarget : undefined))
       : this.powerTransition.reset();
     const accent = this.powerColor.copy(this.baseColor).lerp(GOLD_COLOR, hunter);
-    const warning = this.powerWarning ? MathUtils.lerp(1, 0.6 + Math.sin(time * 16) * 0.4, hunter) : 1;
+    const warningAmount = seek ? this.warningTransition.reset(Number(this.powerWarning))
+      : this.warningTransition.sample(Number(this.powerWarning), time);
+    const warning = MathUtils.lerp(1, 0.6 + Math.sin(time * 16) * 0.4, hunter * warningAmount);
     this.pickupColor.copy(this.pickupRimColor).lerp(HUNTER_RIM_COLOR, hunter);
     this.model.position.x = 0;
     this.model.position.z = 0;
@@ -318,14 +349,20 @@ export class HologramPacket {
     this.body.scale.set(1.2, 1, 1);
     for (const material of this.pickupRims) {
       material.color.copy(accent).lerp(this.pickupColor, pickup);
-      material.opacity = Math.min(1, (0.85 + pickup * 0.15) * warning + (boost ? boostPulse * 0.25 : 0));
+      material.opacity = Math.min(1, (0.85 + pickup * 0.15) * warning + boost * boostPulse * 0.25);
     }
     this.body.visible = true;
     this.glitchActive.value = 0;
     // The upper face's local Y axis points toward negative world Z.
-    this.gaze.position.set(this.motion.x * this.trailOpacity * 0.65, -this.motion.z * this.trailOpacity * 0.8, 0);
+    const snapMotion = seek || this.motion.lengthSq() === 0 || this.deathProgress !== null;
+    const gazeX = snapMotion ? this.gazeX.reset(this.motion.x) : this.gazeX.sample(this.motion.x, time);
+    const gazeZ = snapMotion ? this.gazeZ.reset(this.motion.z) : this.gazeZ.sample(this.motion.z, time);
+    const travel = snapMotion || !this.smoothMotionStrength ? this.motionStrength.reset(this.trailOpacity)
+      : this.motionStrength.sample(this.trailOpacity, time);
+    this.presentedMotion.set(gazeX, 0, gazeZ);
+    this.gaze.position.set(gazeX * travel * 0.65, -gazeZ * travel * 0.8, 0);
     const blinkPhase = time % 5.8;
-    const blink = blinkPhase > 5.3 && blinkPhase < 5.56 ? 1 - Math.sin((blinkPhase - 5.3) / 0.26 * Math.PI) : 1;
+    const blink = blinkPhase > 5.3 && blinkPhase < 5.56 ? 1 - Math.sin((blinkPhase - 5.3) / 0.26 * Math.PI) ** 2 : 1;
     for (const edge of this.eyeEdges) {
       if (edge.morphTargetInfluences) edge.morphTargetInfluences[0] = hunter;
       edge.position.set(this.eyes[this.eyeEdges.indexOf(edge)].x, 0.04, 2.25);
@@ -340,44 +377,52 @@ export class HologramPacket {
       eye.mesh.material.opacity = 0.96 + Math.sin(time * 2.8) * 0.04;
       if (eye.glow) {
         eye.glow.material.color.copy(accent);
-        eye.glow.material.opacity = (0.35 + Math.sin(time * 2.8) * 0.04 + (boost ? boostPulse * 0.45 : 0)) * blink;
-        eye.glow.scale.set(1.8 * (boost ? 1.4 : 1), 3.1 * (boost ? 1.4 : 1), 1);
+        eye.glow.material.opacity = (0.35 + Math.sin(time * 2.8) * 0.04 + boost * boostPulse * 0.45) * blink;
+        eye.glow.scale.set(1.8 * (1 + boost * 0.4), 3.1 * (1 + boost * 0.4), 1);
       }
     }
+    const floatingDigits = MathUtils.lerp(from.floatingDigits, to.floatingDigits, weight);
+    const surfaceDigits = MathUtils.lerp(from.surfaceDigits, to.surfaceDigits, weight);
+    const switchTime = time + this.boostedSeconds * 1.5 + (this.deathProgress ?? 0) * 8;
+    const driftTime = time + this.boostedSeconds * (1 / 0.35 - 1);
     for (const [i, digit] of this.digits.entries()) {
-      const enabled = tier === null || (digit.surface ? i - 10 < tier.surfaceDigits : i < tier.floatingDigits);
-      const switchTime = time * (animatedBoost ? 2.5 : 1) + (this.deathProgress ?? 0) * 8;
-      const switchStep = Math.floor(switchTime / (0.8 + noise(i + 320) * 1.4) + digit.phase);
-      const value = noise(switchStep * 19 + i * 71 + 840) < 0.5 ? 0 : 1;
+      const visibility = solo ? 1 : MathUtils.clamp(digit.surface ? surfaceDigits - (i - 10) : floatingDigits - i, 0, 1);
+      const glyphCycle = switchTime / (0.8 + noise(i + 320) * 1.4) + digit.phase;
+      const value = noise(Math.floor(glyphCycle) * 19 + i * 71 + 840) < 0.5 ? 0 : 1;
+      const flicker = 0.25 + 0.75 * MathUtils.smoothstep(Math.min(glyphCycle % 1, 1 - glyphCycle % 1), 0, 0.06);
       digit.mesh.geometry = this.glyphs[value];
       digit.mesh.userData.glyph = String(value);
-      const phase = (time / (digit.period * (animatedBoost ? 0.35 : 1)) + digit.phase) % 1;
+      const phase = (driftTime / digit.period + digit.phase) % 1;
       const opacity = MathUtils.smoothstep(phase, 0, 0.1) * (1 - MathUtils.smoothstep(phase, 0.8, 1));
       digit.mesh.position.x = digit.x;
-      digit.mesh.position.y = digit.y + (digit.surface ? 0 : (phase - 0.5) * (animatedBoost ? 1.2 : 0.5));
+      digit.mesh.position.y = digit.y + (digit.surface ? 0 : -Math.cos(phase * Math.PI * 2) * (0.25 + 0.35 * animatedBoost));
       digit.mesh.position.z = digit.surface ? 2.145 : 1.5 + Math.sin(time * 0.7 + i * 1.4) * 0.35;
-      digit.mesh.material.opacity = enabled ? animatedBoost ? 0.45 + opacity * 0.55
-        : digit.surface ? 0.45 + opacity * 0.45 : opacity * (i % 2 === 0 ? 1 : 0.9) : 0;
+      const baseOpacity = digit.surface ? 0.45 + opacity * 0.45 : opacity * (i % 2 === 0 ? 1 : 0.9);
+      digit.mesh.material.opacity = visibility * flicker * MathUtils.lerp(baseOpacity, 0.45 + opacity * 0.55, animatedBoost);
       digit.mesh.material.color.copy(!digit.surface && i % 5 === 0 ? this.brightColor : this.baseColor).lerp(GOLD_COLOR, hunter);
-      digit.mesh.visible = enabled && (animatedBoost || digit.surface === true || opacity > 0.015);
+      digit.mesh.visible = digit.mesh.material.opacity > 0.001;
     }
+    const pixelCount = MathUtils.lerp(from.pixelCount, to.pixelCount, weight);
+    const pixelOpacity = solo ? 1 : MathUtils.lerp(from.pixelOpacity, to.pixelOpacity, weight);
     for (const [i, pixel] of this.pixels.entries()) {
-      const step = Math.floor(time / ((0.7 + noise(i + 650) * 1.1) * (animatedBoost ? 0.2 : 1)));
-      pixel.visible = animatedBoost || tier === null || i < tier.pixelCount;
-      const brightness = noise(step * 23 + i * 43 + 700);
-      pixel.material.opacity = pixel.visible ? animatedBoost ? 0.65 + brightness * 0.35
-        : (0.2 + brightness * 0.6) * (tier?.pixelOpacity ?? 1) : 0;
+      const cycle = (time + this.boostedSeconds * 4) / (0.7 + noise(i + 650) * 1.1);
+      const seed = Math.floor(cycle) * 23 + i * 43 + 700;
+      const brightness = MathUtils.lerp(noise(seed), noise(seed + 23), MathUtils.smoothstep(cycle % 1, 0, 1));
+      const visibility = solo ? 1 : MathUtils.clamp(pixelCount - i, 0, 1);
+      pixel.material.opacity = MathUtils.lerp(visibility * (0.2 + brightness * 0.6) * pixelOpacity, 0.65 + brightness * 0.35, animatedBoost);
+      pixel.visible = pixel.material.opacity > 0.001;
       pixel.material.color.copy(accent);
     }
-    const trailStrength = this.trailOpacity * Math.max(tier?.trailStrength ?? 1, boost ? 1 : 0);
-    this.trail.visible = trailStrength > 0.01 && !(boost && this.boostReducedMotion);
+    const tierTrail = solo ? 1 : MathUtils.lerp(from.trailStrength, to.trailStrength, weight);
+    const trailStrength = travel * this.presentedMotion.length() * MathUtils.lerp(tierTrail, 1, boost);
+    this.trail.visible = trailStrength > 0.01 && !(boostTarget && this.boostReducedMotion);
     for (const streak of this.streaks) {
-      const phase = (time / (streak.period * (boost ? 0.28 : 1)) + streak.phase) % 1;
+      const phase = ((time + this.boostedSeconds * (1 / 0.28 - 1)) / streak.period + streak.phase) % 1;
       const envelope = MathUtils.smoothstep(phase, 0, 0.09) * (1 - MathUtils.smoothstep(phase, 0.48, 1));
-      streak.mesh.position.x = -(3.8 + phase * (boost ? 8.5 : 1.4));
-      streak.mesh.position.y = streak.y * (boost ? 1.35 : 1);
-      streak.mesh.scale.set(streak.width * (1 - phase * 0.3) * (boost ? 3.8 : 1), streak.height * (boost ? 2.4 : 1), 1);
-      streak.mesh.material.opacity = envelope * trailStrength * (boost ? 1 : 0.75);
+      streak.mesh.position.x = -(3.8 + phase * (1.4 + boost * 7.1));
+      streak.mesh.position.y = streak.y * (1 + boost * 0.35);
+      streak.mesh.scale.set(streak.width * (1 - phase * 0.3) * (1 + boost * 2.8), streak.height * (1 + boost * 1.4), 1);
+      streak.mesh.material.opacity = envelope * trailStrength * (0.75 + boost * 0.25);
       streak.mesh.material.color.copy(accent);
       streak.mesh.visible = envelope > 0.02;
     }
@@ -424,7 +469,7 @@ export class HologramPacket {
     this.model.getWorldPosition(this.viewCenter).applyMatrix4(camera.matrixWorldInverse);
     this.glitchCenter.value = this.viewCenter.y;
     // Project real ground movement into the same camera plane as the floating details.
-    this.viewMotion.copy(this.motion).applyQuaternion(this.cameraRotation);
+    this.viewMotion.copy(this.presentedMotion).applyQuaternion(this.cameraRotation);
     this.trail.rotation.z = Math.atan2(this.viewMotion.y, this.viewMotion.x);
   }
 
@@ -433,16 +478,20 @@ export class HologramPacket {
     this.castPose = pose;
   }
 
-  setMotion(x: number, y: number, amount: number): void {
+  /** Sets actual ground movement. Network actors ease binary start/stop edges; solo supplies a continuous strength. */
+  setMotion(x: number, y: number, amount: number, smoothStrength = false): void {
     this.motion.set(x, 0, y);
     this.trailOpacity = MathUtils.clamp(amount, 0, 1);
+    this.smoothMotionStrength = smoothStrength;
   }
 
   /** Selects score cosmetics for the next sample; null restores the original solo visuals. */
   setScore(score: number | null): void {
-    const tier = score === null ? null : resolvePacketScoreTier(score);
-    if (this.scoreTier === tier) return;
-    this.scoreTier = tier;
+    const step = score === null ? null : packetScoreStep(score);
+    if (this.scoreStep === step) return;
+    if (this.scoreStep === null || step === null) this.scoreTransition.reset(step ?? 0);
+    this.scoreStep = step;
+    const tier = step === null ? null : PACKET_SCORE_TIERS[step];
     // Death echoes share the body layout but own their visibility independently.
     for (const echo of this.deathEchoes) {
       echo.traverse((object) => {
@@ -456,7 +505,7 @@ export class HologramPacket {
   }
 
   /** Adds paid-speed glow and motion while binary digit counts remain controlled by score. */
-  setBoost(boosting: boolean, reducedMotion = false): void {
+  setBoost(boosting: boolean, reducedMotion = this.boostReducedMotion): void {
     this.boosting = boosting;
     this.boostReducedMotion = reducedMotion;
   }

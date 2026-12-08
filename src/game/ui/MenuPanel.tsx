@@ -193,27 +193,26 @@ export function CustomSelect<Value extends string>({
                 </span>
                 <span className="packet-select-chevron" aria-hidden="true" />
             </button>
-            {isOpen && (
-                <ul className="packet-select-list" id={listboxId} role="listbox">
-                    {options.map((option, index) => (
-                        <li
-                            key={option.value}
-                            id={`${listboxId}-option-${index}`}
-                            className="packet-select-option"
-                            role="option"
-                            aria-selected={option.value === value}
-                            data-active={index === activeIndex || undefined}
-                            data-value={option.value}
-                            onMouseDown={(event) => event.preventDefault()}
-                            onMouseEnter={() => setActiveIndex(index)}
-                            onClick={() => choose(index)}
-                        >
-                            <span className="packet-select-marker" aria-hidden="true" />
-                            {option.label}
-                        </li>
-                    ))}
-                </ul>
-            )}
+            <ul className="packet-select-list packet-presence" id={listboxId} role="listbox"
+                hidden={!isOpen} inert={!isOpen} aria-hidden={!isOpen}>
+                {options.map((option, index) => (
+                    <li
+                        key={option.value}
+                        id={`${listboxId}-option-${index}`}
+                        className="packet-select-option"
+                        role="option"
+                        aria-selected={option.value === value}
+                        data-active={index === activeIndex || undefined}
+                        data-value={option.value}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onMouseEnter={() => setActiveIndex(index)}
+                        onClick={() => choose(index)}
+                    >
+                        <span className="packet-select-marker" aria-hidden="true" />
+                        {option.label}
+                    </li>
+                ))}
+            </ul>
         </div>
     );
 }

@@ -17,7 +17,9 @@ export class EndlessBonusSystem {
   private remainingMs = 0;
   private activeKind: ScoreBonusKind | null = null;
 
-  constructor(private readonly world: WorldState, stream: EndlessMazeStream, seed: number) {
+  /** Seeds the resident icons and optionally notifies presentation when one is awarded. */
+  constructor(private readonly world: WorldState, stream: EndlessMazeStream, seed: number,
+    private readonly onCollected?: (_pickup: ScoreBonusPickup) => void) {
     this.rng = new SeededRandom(seed ^ 0xb27c348d);
     stream.getSections().forEach((section, slot) => this.addSection(section.index, slot));
     this.publish();
@@ -28,7 +30,7 @@ export class EndlessBonusSystem {
     return this.pickups;
   }
 
-  /** Advances boost time and collects an icon touched by the Packet. */
+  /** Advances boost time and reports each awarded icon before any subsequent section rebase. */
   update(deltaMs: number): void {
     if (!this.world.isMoving) return;
     if (this.world.packet.deathAnimationRemainingMs > 0 || this.world.outcome) this.endBoost();
@@ -46,6 +48,7 @@ export class EndlessBonusSystem {
         this.remainingMs = SCORE_BONUS_ACTIVE_MS;
         this.activeKind = pickup.kind;
         this.world.scoreBonusMultiplier *= pickup.multiplier;
+        this.onCollected?.(pickup);
       }
     }
     this.publish();

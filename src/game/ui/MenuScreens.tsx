@@ -874,7 +874,7 @@ function HelpScreen({ motion }: { motion: MenuMotion }) {
                     ))}
                 </ol>
             </nav>
-            <div id="packet-help-content">
+            <div key={page} className="packet-content-enter" id="packet-help-content">
                 {page === 'enemies' ? (
                     <EnemyGuide motion={motion} />
                 ) : (

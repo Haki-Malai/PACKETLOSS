@@ -35,11 +35,16 @@ export const PACKET_SCORE_TIERS = [
     pixelCount: 18, pixelOpacity: 1, trailStrength: 1, glowOpacity: 0.25, glowScale: 1.16 },
 ] as const satisfies readonly PacketScoreTier[];
 
-/** Resolves a cosmetic tier from nonnegative score, treating invalid scores as zero. */
-export function resolvePacketScoreTier(score: number): PacketScoreTier {
+/** Resolves the discrete visual step for a score, treating invalid scores as zero. */
+export function packetScoreStep(score: number): number {
   const safeScore = Number.isFinite(score) ? Math.max(0, score) : 0;
   for (let index = PACKET_SCORE_TIERS.length - 1; index > 0; index -= 1) {
-    if (safeScore >= PACKET_SCORE_TIERS[index].minimumScore) return PACKET_SCORE_TIERS[index];
+    if (safeScore >= PACKET_SCORE_TIERS[index].minimumScore) return index;
   }
-  return PACKET_SCORE_TIERS[0];
+  return 0;
+}
+
+/** Resolves a cosmetic tier from nonnegative score, treating invalid scores as zero. */
+export function resolvePacketScoreTier(score: number): PacketScoreTier {
+  return PACKET_SCORE_TIERS[packetScoreStep(score)];
 }

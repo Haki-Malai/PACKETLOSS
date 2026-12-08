@@ -3,12 +3,34 @@ import { describe, expect, it, vi } from 'vitest';
 import { setActiveEnemiesScaredWindow } from '../game/domain/services/EnemyScaredStateService';
 import type { QuarantineWall } from '../game/domain/world/WorldState';
 import { QuarantineWalls } from '../game/infrastructure/three/QuarantineWalls';
+import { TrojanDisguise } from '../game/infrastructure/three/TrojanDisguise';
+import { ENEMY_CONFIG } from '../config/constants';
 import { SeededRandom } from '../game/shared/random/SeededRandom';
 import { MazeHazardSystem } from '../game/systems/MazeHazardSystem';
 import { createEnemyWorld } from './fixtures/enemyFixtures';
 import { createRenderHarness } from './fixtures/renderFixtures';
+import { createCharacterAssets } from './fixtures/characterFixtures';
 
 describe('maze hazard presentation', () => {
+  it('reveals an interrupted Trojan from the horse and bit sizes actually on screen', () => {
+    const assets = createCharacterAssets();
+    const actor = assets.createEnemy('trojan');
+    const disguise = new TrojanDisguise(actor, assets);
+    const horse = actor.getObjectByName('character-model')!;
+    const point = actor.getObjectByName('trojan-disguise')!;
+    const { disguiseDurationMs, revealGraceMs } = ENEMY_CONFIG.trojan;
+    disguise.sync(true, 0, disguiseDurationMs - 175);
+    const horseSize = horse.scale.x;
+    const pointSize = point.scale.x;
+    disguise.sync(false, revealGraceMs);
+    expect(horse.scale.x).toBe(horseSize);
+    expect(point.scale.x).toBe(pointSize);
+    disguise.sync(false, revealGraceMs - 80);
+    expect(horse.scale.x).toBeGreaterThan(horseSize);
+    expect(point.scale.x).toBeLessThan(pointSize);
+    assets.dispose();
+  });
+
   it('presents a real simulated ambush as a data bit, reveals the horse, and respects pause and power', () => {
     const { world, movement, packetMovement, enemyMovement } = createEnemyWorld([
       '##############', '#............#', '#............#', '#............#', '#............#',

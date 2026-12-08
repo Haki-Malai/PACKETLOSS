@@ -133,8 +133,8 @@ export class MazeScene {
     this.addSigns(map, tiles);
   }
 
-  /** Rebuilds continuous wall contours only when passage closures change; pulse sampling is allocation-free. */
-  syncQuarantineWalls(records: readonly QuarantineWall[]): void {
+  /** Updates solid contours at closure and samples their outline pulse between simulation steps. */
+  syncQuarantineWalls(records: readonly QuarantineWall[], renderLagMs = 0): void {
     const active = records.filter((record) => record.ageMs < record.durationMs);
     const key = active.map(({ tile, side }) => `${tile.x},${tile.y},${side}`).sort().join('|');
     if (key !== this.wallTopologyKey) {
@@ -154,7 +154,7 @@ export class MazeScene {
     }
     let youngestAge = Infinity;
     for (const record of active) youngestAge = Math.min(youngestAge, record.ageMs);
-    this.syncWallPulse(active.length > 0 ? youngestAge : 0, active.length === 0);
+    this.syncWallPulse(active.length > 0 ? Math.max(0, youngestAge - renderLagMs) : 0, active.length === 0);
   }
 
   /** Samples the shared Quarantine/perimeter outline pulse without changing geometry or wall bodies. */

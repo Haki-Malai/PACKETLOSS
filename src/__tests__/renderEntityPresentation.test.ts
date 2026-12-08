@@ -191,7 +191,11 @@ describe('RenderSystem entity presentation', () => {
     enemyMovement.update(210);
     collision.update(210);
     renderSystem.update(210);
+    renderSystem.render(0.5);
+    const intermediateShellScale = collapse.scale.x;
     renderSystem.render();
+    expect(intermediateShellScale).toBeLessThan(1);
+    expect(intermediateShellScale).toBeGreaterThan(collapse.scale.x);
     const pixels = scene.getObjectByName('enemy-eat-pixels')!;
     expect(pixels.visible).toBe(true);
     const positions = pixels.children.map((pixel) => pixel.position.clone());
@@ -350,6 +354,16 @@ describe('RenderSystem entity presentation', () => {
     expect(eye.morphTargetInfluences![scaredIndex]).toBe(1);
 
     world.enemyScaredWarnings.set(enemy, { elapsedMs: 700, nextToggleAtMs: 760, showBaseColor: true });
+    const warningStart = body(enemyModel).material.color.clone();
+    renderSystem.render();
+    expect(body(enemyModel).material.color.equals(warningStart)).toBe(true);
+    renderSystem.capturePreviousState();
+    renderSystem.update(20);
+    renderSystem.render();
+    expect(body(enemyModel).material.color.equals(warningStart)).toBe(false);
+    expect(body(enemyModel).material.color.getHex()).not.toBe(baseColor);
+    renderSystem.capturePreviousState();
+    renderSystem.update(21);
     renderSystem.render();
     expect(body(enemyModel).material.color.getHex()).toBe(baseColor);
     expect(enemy.state.scared).toBe(true);

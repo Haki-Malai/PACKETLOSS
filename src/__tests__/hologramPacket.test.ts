@@ -23,44 +23,55 @@ describe('HologramPacket', () => {
     const eye = packet.group.getObjectByName('eye-left') as Mesh;
     const spark = packet.group.getObjectByName('floating-pixel-0') as Mesh<BufferGeometry, MeshBasicMaterial>;
     /** Measures peak brightness over a second without depending on the faster boosted streak's phase. */
-    const peakOpacity = () => {
+    const peakOpacity = (start: number) => {
       let peak = 0;
       for (let frame = 0; frame < 120; frame += 1) {
-        packet.sample(frame / 120);
+        packet.sample(start + frame / 120);
         peak = Math.max(peak, streak.material.opacity);
       }
       return peak;
     };
     packet.setScore(1);
     packet.setMotion(1, 0, 1);
-    packet.sample(1.25);
+    packet.sample(0);
+    packet.sample(0.25);
     const normalWidth = streak.scale.x;
-    const normalOpacity = peakOpacity();
+    const normalOpacity = peakOpacity(0.25);
     expect(glow.visible).toBe(false);
     expect(spark.visible).toBe(false);
     expect(binary(packet, 0).visible).toBe(false);
     packet.setBoost(true);
     packet.sample(1.25);
+    expect(glow.visible).toBe(false);
+    packet.sample(1.29);
+    const partialBoost = glow.material.opacity;
+    expect(partialBoost).toBeGreaterThan(0);
+    packet.sample(1.35);
+    expect(glow.material.opacity).toBeGreaterThan(partialBoost);
     expect(glow.visible).toBe(true);
     expect(glow.material.color.getHexString()).toBe('f065b9');
     expect(spark.visible).toBe(true);
     expect(binary(packet, 0).visible).toBe(false);
     expect(streak.scale.x).toBeGreaterThan(normalWidth);
-    expect(peakOpacity()).toBeGreaterThan(normalOpacity);
+    expect(peakOpacity(1.35)).toBeGreaterThan(normalOpacity);
     const pulse = glow.material.opacity;
     packet.setPower(true, false, 1);
-    packet.sample(2);
+    packet.sample(2.5);
     expect(glow.material.opacity).not.toBe(pulse);
     expect(eye.morphTargetInfluences![0]).toBe(1);
     packet.setBoost(false);
-    packet.sample(2);
+    packet.sample(2.5);
+    expect(glow.visible).toBe(true);
+    packet.sample(2.6);
     expect(glow.visible).toBe(false);
     expect(spark.visible).toBe(false);
     expect(binary(packet, 0).visible).toBe(false);
     expect(eye.morphTargetInfluences![0]).toBe(1);
     packet.setBoost(true);
+    packet.sample(2.6);
+    packet.sample(2.7);
     packet.setDeathProgress(0.4);
-    packet.sample(2);
+    packet.sample(2.7);
     expect(glow.visible).toBe(false);
     expect(spark.visible).toBe(false);
     expect(binary(packet, 0).visible).toBe(false);
@@ -83,6 +94,7 @@ describe('HologramPacket', () => {
     expect(floatingDigits.filter((digit) => digit.visible)).toHaveLength(floating);
     expect(surfaceDigits.filter((digit) => digit.visible)).toHaveLength(surface);
     packet.setScore(499);
+    packet.sample(1);
     packet.sample(2);
     expect([...floatingDigits, ...surfaceDigits].every((digit) => !digit.visible)).toBe(true);
     packet.dispose();
@@ -130,7 +142,7 @@ describe('HologramPacket', () => {
     let previousDigits = new Set<string>();
     for (const score of [0, 250, 500, 1000, 2000, 3500, 5000, 6500, 8000, 10000]) {
       packet.setScore(score);
-      packet.sample(1.25);
+      packet.sample(1.25, true);
       const visibleDigits = new Set<string>();
       packet.model.traverse((object) => {
         if (/^(binary-\d|surface-binary-\d)/.test(object.name) && object.visible) visibleDigits.add(object.name);
@@ -146,11 +158,10 @@ describe('HologramPacket', () => {
     packet.dispose();
   });
 
-  it('adds score effects progressively and clears them on reset without changing other Packets', () => {
+  it('blends score effects through an interrupted change and clears them on reset without changing other Packets', () => {
     const packet = new HologramPacket({ color: '#f065b9', character: 'antenna' });
     const solo = new HologramPacket();
     const glow = packet.group.getObjectByName('score-glow') as Mesh<BufferGeometry, MeshBasicMaterial>;
-    const trail = packet.group.getObjectByName('glitch-000') as Mesh<BufferGeometry, MeshBasicMaterial>;
     const pixel = packet.group.getObjectByName('surface-pixel-0') as Mesh<BufferGeometry, MeshBasicMaterial>;
     const surface = packet.group.getObjectByName('surface-binary-0') as Mesh<BufferGeometry, MeshBasicMaterial>;
     const eye = packet.group.getObjectByName('eye-left') as Mesh;
@@ -161,37 +172,36 @@ describe('HologramPacket', () => {
     expect(surface.visible).toBe(false);
     expect(pixel.visible).toBe(false);
     expect(glow.visible).toBe(false);
-    const quietTrail = trail.material.opacity;
-
     packet.setScore(1_000);
     packet.sample(1.25);
+    expect(glow.visible).toBe(false);
+    packet.sample(1.45);
     expect(binary(packet, 0).visible).toBe(true);
     expect(binary(packet, 4).visible).toBe(false);
     expect(surface.visible).toBe(false);
     expect(glow.visible).toBe(true);
-    expect(trail.material.opacity).toBeGreaterThan(quietTrail);
     const signalGlow = glow.material.opacity;
-    const signalPixel = pixel.material.opacity;
 
     packet.setScore(5_000);
-    packet.sample(1.25);
-    expect(binary(packet, 4).visible).toBe(true);
-    expect(binary(packet, 8).visible).toBe(false);
-    expect(surface.visible).toBe(true);
-    expect(packet.group.getObjectByName('surface-binary-2')!.visible).toBe(false);
+    packet.sample(1.45);
+    expect(glow.material.opacity).toBe(signalGlow);
+    packet.sample(1.54);
+    const mixedGlow = glow.material.opacity;
+    expect(mixedGlow).toBeGreaterThan(signalGlow);
 
     packet.setScore(10_000);
     packet.setPower(true, false, 1);
-    packet.sample(1.25);
-    expect(binary(packet, 9).visible).toBe(true);
+    packet.sample(1.54);
+    expect(glow.material.opacity).toBe(mixedGlow);
+    packet.sample(1.74);
     expect(packet.group.getObjectByName('surface-binary-3')!.visible).toBe(true);
-    expect(glow.material.opacity).toBeGreaterThan(signalGlow);
-    expect(pixel.material.opacity).toBeGreaterThan(signalPixel);
+    expect(glow.material.opacity).toBeGreaterThan(mixedGlow);
     expect(glow.material.color.getHexString()).toBe('f065b9');
     expect(eye.morphTargetInfluences![0]).toBe(1);
 
     packet.setScore(0);
-    packet.sample(1.25);
+    packet.sample(1.74);
+    packet.sample(1.94);
     expect(binary(packet, 0).visible).toBe(false);
     expect(surface.visible).toBe(false);
     expect(pixel.visible).toBe(false);
@@ -202,8 +212,8 @@ describe('HologramPacket', () => {
     }
 
     packet.setScore(null);
-    packet.sample(1.25);
-    solo.sample(1.25);
+    packet.sample(1.25, true);
+    solo.sample(1.25, true);
     expect(binary(packet, 9).visible).toBe(true);
     expect(surface.visible).toBe(true);
     expect(pixel.visible).toBe(true);
@@ -212,6 +222,40 @@ describe('HologramPacket', () => {
     expect(solo.group.getObjectByName('score-glow')!.visible).toBe(false);
     packet.dispose();
     solo.dispose();
+  });
+
+  it('turns the gaze and trail together and preserves the rendered direction across interrupted turns', () => {
+    const packet = new HologramPacket();
+    const gaze = packet.group.getObjectByName('eye-gaze')!;
+    const trail = packet.group.getObjectByName('motion-trail')!;
+    const camera = new OrthographicCamera();
+    camera.position.set(0, 20, 10);
+    camera.lookAt(0, 0, 0);
+    packet.setMotion(1, 0, 1);
+    packet.sample(1, true);
+    packet.faceCamera(camera);
+    const right = gaze.position.clone();
+    const initialAngle = trail.rotation.z;
+    packet.setMotion(0, -1, 1);
+    packet.sample(1);
+    expect(gaze.position.equals(right)).toBe(true);
+    packet.sample(1.045);
+    packet.faceCamera(camera);
+    const corner = gaze.position.clone();
+    expect(corner.x).toBeGreaterThan(0);
+    expect(corner.x).toBeLessThan(right.x);
+    expect(corner.y).toBeGreaterThan(0);
+    expect(trail.rotation.z).toBeGreaterThan(initialAngle);
+    packet.setMotion(-1, 0, 1);
+    packet.sample(1.045);
+    expect(gaze.position.equals(corner)).toBe(true);
+    packet.sample(1.15);
+    expect(gaze.position.x).toBeCloseTo(-right.x);
+    packet.setMotion(0, 0, 0);
+    packet.sample(1.15);
+    expect(trail.visible).toBe(false);
+    expect(gaze.position.length()).toBe(0);
+    packet.dispose();
   });
 
   it('restores its own color after hunting without tinting solo play', () => {
@@ -323,7 +367,7 @@ describe('HologramPacket', () => {
       packet.setMotion(x, y, 1);
       packet.group.rotation.y += Math.PI / 2;
       for (const time of [0.2, 1.7, 3.2, 4.9]) {
-        packet.sample(time);
+        packet.sample(time, true);
         packet.faceCamera(camera.camera);
         expect(trail.visible).toBe(true);
         packet.group.updateMatrixWorld(true);

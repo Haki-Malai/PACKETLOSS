@@ -1,5 +1,5 @@
 import { clonePowerupCombatState } from './PowerupCombat';
-import type { PowerupCombatState, PowerupProjectile } from '../shared/offensivePowerups';
+import { sampleMissilePose, type PowerupCombatState } from '../shared/offensivePowerups';
 import { battleArenaMapAtStage } from './BattleArenaMap';
 import { position } from './movement';
 import { correctedPoint, crossedPortal, powerupMovementLockTick, RacePresentationClock,
@@ -14,20 +14,6 @@ export interface SynchronizationDiagnostics {
   interpolationUnderruns: number;
 }
 
-/** Samples only the authoritative straight segments and outgoing headings recorded at missile corners. */
-function interpolateMissile(projectile: PowerupProjectile, next: PowerupProjectile, alpha: number): void {
-  const age = projectile.elapsedMs + (next.elapsedMs - projectile.elapsedMs) * alpha;
-  const points = [projectile, ...next.turns.filter((turn) => turn.elapsedMs >= projectile.elapsedMs), next];
-  const from = [...points].reverse().find((point) => point.elapsedMs <= age) ?? projectile;
-  const to = points.find((point) => point.elapsedMs > age) ?? next;
-  const duration = to.elapsedMs - from.elapsedMs;
-  const progress = duration > 0 ? Math.max(0, Math.min(1, (age - from.elapsedMs) / duration)) : 0;
-  projectile.x = from.x + (to.x - from.x) * progress;
-  projectile.y = from.y + (to.y - from.y) * progress;
-  projectile.angle = from.angle;
-  projectile.elapsedMs = age;
-  projectile.turns = next.turns.filter((turn) => turn.elapsedMs <= age).map((turn) => ({ ...turn }));
-}
 export interface MultiplayerRenderState {
   actors: ReadonlyMap<string, ActorSample>;
   presentationTick: number;
@@ -35,6 +21,7 @@ export interface MultiplayerRenderState {
   stalled: boolean;
   combat: PowerupCombatState;
   combatTimeMs: number;
+  pickupLayout: Pick<RaceSnapshot, 'pickups' | 'refill'>;
 }
 
 /** Owns network time, input history, replay, and complete render samples without React or a renderer. */
@@ -235,33 +222,42 @@ export class MultiplayerSynchronization {
     }
     this.lastSampleMs = nowMs;
     this.diagnostics.snapshotAgeMs = Math.max(0, nowMs - this.receivedAt);
-    const { combat, combatTimeMs } = this.sampleCombat(target);
-    return { actors, presentationTick, predictedTick, combat, combatTimeMs, stalled: race.phase === 'playing'
+    return { actors, presentationTick, predictedTick, ...this.sampleCombat(target), stalled: race.phase === 'playing'
       && this.diagnostics.snapshotAgeMs >= SYNCHRONIZATION.maxPredictionTicks * RACE.stepMs };
   }
 
-  /** Interpolates authoritative missile segments through recorded corners without inventing damaging outcomes. */
-  private sampleCombat(target: number): { combat: PowerupCombatState; combatTimeMs: number } {
+  /** Samples buffered combat poses and clip ages on one clock, retaining confirmed events until the next snapshot. */
+  private sampleCombat(target: number): Pick<MultiplayerRenderState, 'combat' | 'combatTimeMs' | 'pickupLayout'> {
     const before = [...this.snapshots].reverse().find((snapshot) => snapshot.tick <= target)
       ?? this.snapshots[0] ?? this.race!;
     const after = this.snapshots.find((snapshot) => snapshot.tick > target) ?? before;
+    // Keep a pickup on the ground until its collection is presented. A retiring arena layer disappears immediately.
+    const pickupLayout = before.shrinkStage === this.race!.shrinkStage ? before : this.race!;
     const combatTimeMs = before.combat.clockMs + (before.movementEnabled
       ? Math.max(0, target - before.tick) * RACE.stepMs : 0);
     if (before === after || before.shrinkStage !== after.shrinkStage || !before.movementEnabled) {
-      return { combat: before.combat, combatTimeMs };
+      return { combat: before.combat, combatTimeMs, pickupLayout };
     }
     const alpha = Math.max(0, Math.min(1, (target - before.tick) / (after.tick - before.tick)));
     const combat = clonePowerupCombatState(before.combat);
+    const advanceMs = combatTimeMs - combat.clockMs;
+    combat.clockMs = combatTimeMs;
+    for (const cast of combat.casts) cast.elapsedMs += advanceMs;
     for (const projectile of combat.projectiles) {
       const next = after.combat.projectiles.find((candidate) => candidate.id === projectile.id);
-      if (!next) continue;
-      interpolateMissile(projectile, next, alpha);
+      if (next) {
+        Object.assign(projectile, sampleMissilePose(projectile, next, projectile.elapsedMs + advanceMs));
+        projectile.turns = next.turns.filter((turn) => turn.elapsedMs <= projectile.elapsedMs).map((turn) => ({ ...turn }));
+      } else {
+        projectile.elapsedMs += advanceMs;
+      }
     }
     for (const effect of combat.effects) {
+      effect.elapsedMs += advanceMs;
       const next = after.combat.effects.find((candidate) => candidate.id === effect.id);
       if (next && effect.kind === 'laser' && effect.role === 'attack') effect.length += (next.length - effect.length) * alpha;
     }
-    return { combat, combatTimeMs };
+    return { combat, combatTimeMs, pickupLayout };
   }
 
   /** Derives prediction lead without changing timestamps of already committed commands. */

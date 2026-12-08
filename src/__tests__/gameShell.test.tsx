@@ -281,6 +281,8 @@ describe('GameShell', () => {
         expect(first.pause).toHaveBeenCalledOnce();
         first.emit({ paused: true, result: null });
         expect(canvas.closest('[inert]')).not.toBeNull();
+        expect(canvas.closest('[hidden]')).toBeNull();
+        expect(page.find('[data-game-hud]').hidden).toBe(true);
         fireEvent.click(page.action('restart'));
         fireEvent.click(page.action('confirm'));
         await flushStart();
@@ -879,6 +881,8 @@ describe('GameShell', () => {
         fireEvent.click(page.find('[role="option"][data-value="reduced"]'));
         expect(page.store.getMotion()).toBe('reduced');
         expect(page.find('.game-shell').getAttribute('data-menu-motion')).toBe('reduced');
+        expect(motion.getAttribute('aria-expanded')).toBe('false');
+        expect(page.find('[role="listbox"]').hasAttribute('inert')).toBe(true);
         page.key('Escape');
         expect(page.screen()).toBe('paused');
         expect(page.document.activeElement).toBe(page.find('[role="dialog"]'));

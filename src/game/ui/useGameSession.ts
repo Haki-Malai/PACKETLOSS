@@ -24,6 +24,7 @@ import {
     type TutorialSnapshot,
 } from '../tutorial/TutorialLesson';
 import { createDebugStore } from './debugStore';
+import { transitionMenu } from './MenuMotion';
 import { useAccountSession } from './useAccountSession';
 import { getDefaultGameStateStore, type GameStateStore } from '../../state/gameState';
 import { useMultiplayerSession } from './useMultiplayerSession';
@@ -227,7 +228,8 @@ export function useGameSession(options: GameShellOptions) {
     }
 
     /**
-     * Changes the visible screen and signals that focus and menu scroll should be restored.
+     * Crossfades between menus and restores focus and scroll. Entering and leaving live play
+     * commits at normal priority so the canvas and its input handlers follow runtime state.
      *
      * @param screen - Destination screen.
      * @param focusTarget - Menu CSS selector to focus, or null to focus the panel.
@@ -238,7 +240,14 @@ export function useGameSession(options: GameShellOptions) {
         focusTarget: string | null = null,
         patch: Partial<ShellState> = {}
     ) {
-        update({ ...patch, screen, focusTarget, navigation: current.current.navigation + 1 });
+        const previous = current.current.screen;
+        const navigation = { ...patch, screen, focusTarget, navigation: current.current.navigation + 1 };
+        if (screen !== previous && screen !== 'playing' && previous !== 'playing'
+            && screen !== 'multiplayer-playing' && previous !== 'multiplayer-playing') {
+            transitionMenu(store.getMotion(), () => update(navigation));
+        } else {
+            update(navigation);
+        }
     }
 
     /** Invalidates callbacks before destroying the current game and clearing its diagnostics. */

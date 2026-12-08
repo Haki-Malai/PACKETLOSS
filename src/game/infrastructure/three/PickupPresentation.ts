@@ -72,12 +72,12 @@ export function createEatEffectMesh(geometry: BufferGeometry, x: number, y: numb
   return mesh;
 }
 
-/** Samples absorption from the pickup's original pose, adding a local intake turn and shrink. */
+/** Samples the fractional display age from the pickup's original pose, adding an intake turn and shrink. */
 export function sampleEatEffect(
   mesh: Mesh<BufferGeometry, MeshBasicMaterial>, effect: EatEffect, target: Object3D,
-  startedAtSeconds = 0, phaseY = effect.y,
+  startedAtSeconds = 0, phaseY = effect.y, elapsedMs = effect.elapsedMs,
 ): void {
-  const progress = MathUtils.clamp(effect.elapsedMs / STAR_ABSORPTION_DURATION_MS, 0, 1);
+  const progress = MathUtils.clamp(elapsedMs / STAR_ABSORPTION_DURATION_MS, 0, 1);
   target.getWorldPosition(absorptionTarget);
   const pull = progress * progress;
   // Continue from the collected star's hover and orientation without snapping back to a flat pose.

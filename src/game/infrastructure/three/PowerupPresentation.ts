@@ -1,4 +1,4 @@
-import { Group, Mesh } from 'three';
+import { Group, MathUtils, Mesh } from 'three';
 import type { Direction } from '../../domain/valueObjects/Direction';
 import {
   POWERUP_RULES, sampleLaserLength,
@@ -6,6 +6,7 @@ import {
 } from '../../shared/offensivePowerups';
 import { PowerupAssets, type PowerupModel, type PowerupPose } from './PowerupAssets';
 import { setPacketLaserImpact } from './HologramPacket';
+import type { LocalMissileFrame } from './LocalMissileFrame';
 
 export interface PowerupActorPresentation {
   group: Group;
@@ -24,12 +25,16 @@ export class PowerupPresentation {
     this.group.name = 'offensive-powerups';
   }
 
-  /** Seeks confirmed impacts and portal spans; pauses, rewind, and late snapshots never replay a hit. */
+  /**
+   * Seeks confirmed effects on the display clock without replaying hits or advancing combat.
+   * @param missileFrame - Local fixed-step handoffs. Network frames already carry sampled poses.
+   */
   sync(
     combat: PowerupCombatState | null,
     pickups: readonly PowerupPickup[],
     actors: ReadonlyMap<string, PowerupActorPresentation>,
     timeMs = combat?.clockMs ?? 0,
+    missileFrame?: LocalMissileFrame,
   ): void {
     if (this.disposed) return;
     const used = new Set<string>();
@@ -43,11 +48,13 @@ export class PowerupPresentation {
       model.sample(timeMs);
     }
     if (combat) {
-      const lead = Math.max(0, timeMs - combat.clockMs);
-      for (const cast of combat.casts) {
+      const offsetMs = timeMs - combat.clockMs;
+      const local = offsetMs < 0 ? missileFrame?.sample(combat, timeMs) : undefined;
+      const actorOffsetMs = local ? 0 : offsetMs;
+      for (const cast of local?.casts ?? combat.casts) {
         const actor = actors.get(cast.ownerId);
         if (!actor) continue;
-        const elapsed = cast.elapsedMs + lead;
+        const elapsed = Math.max(0, cast.elapsedMs + actorOffsetMs);
         const rule = POWERUP_RULES[cast.kind];
         const attachedMissile = cast.kind === 'missile' && cast.origin === null;
         if (elapsed >= rule.durationMs && !attachedMissile) continue;
@@ -75,8 +82,8 @@ export class PowerupPresentation {
           launch.sample(Math.min(elapsed, rule.releaseMs));
         }
       }
-      for (const projectile of combat.projectiles) {
-        const elapsed = projectile.elapsedMs + lead;
+      for (const projectile of local?.projectiles ?? combat.projectiles) {
+        const elapsed = Math.max(0, projectile.elapsedMs + actorOffsetMs);
         if (elapsed >= POWERUP_RULES.missile.lifetimeMs) continue;
         const model = this.get(`projectile:${projectile.id}`, 'missile', 'projectile', used);
         model.group.visible = true;
@@ -85,7 +92,8 @@ export class PowerupPresentation {
         model.sample(elapsed);
       }
       for (const effect of combat.effects) {
-        const elapsed = effect.elapsedMs + lead;
+        if (effect.role === 'impact' && effect.elapsedMs + offsetMs < 0) continue;
+        const elapsed = Math.max(0, effect.elapsedMs + offsetMs);
         if (elapsed >= effect.durationMs) continue;
         if (effect.kind === 'laser' && effect.role === 'impact') {
           const target = effect.targetId ? actors.get(effect.targetId) : undefined;
@@ -105,6 +113,10 @@ export class PowerupPresentation {
         const role = effect.role === 'attack' ? 'effect' : effect.role;
         const model = this.get(`effect:${effect.id}`, effect.kind, role, used);
         model.group.position.set(effect.x, 0, effect.y);
+        if (effect.role === 'attack' && elapsed < POWERUP_RULES[effect.kind].releaseMs) {
+          const owner = actors.get(effect.ownerId);
+          if (owner) model.group.position.copy(owner.group.position);
+        }
         model.group.rotation.y = modelRotation(effect.angle);
         model.sample(elapsed);
         if (effect.kind === 'laser' && effect.role === 'attack' && elapsed >= POWERUP_RULES.laser.releaseMs) {
@@ -142,20 +154,17 @@ export class PowerupPresentation {
             model.clipLaser(effect.x, effect.y, effect.angle, length);
           }
         }
-        if (effect.role === 'collection' && effect.source) {
+        if (effect.role === 'collection' && effect.source && model.pickupHover) {
           const actor = actors.get(effect.ownerId);
           const x = actor?.group.position.x ?? effect.x;
           const y = actor?.group.position.z ?? effect.y;
           model.group.position.set(x, 0, y);
           model.group.rotation.set(0, 0, 0);
-          const progress = Math.min(1, elapsed / 180);
-          const remaining = (1 - progress) ** 2;
-          model.scene.traverse((object) => {
-            if (!object.name.includes('collect-pickup-hover')) return;
-            if (object instanceof Mesh) return;
-            object.position.x += (effect.source!.x - x) * remaining;
-            object.position.z += (effect.source!.y - y) * remaining;
-          });
+          const remaining = 1 - MathUtils.smootherstep(elapsed, 0, 180);
+          if (remaining > 0) {
+            const start = this.assets.samplePickupHover(effect.kind, combat.clockMs - effect.elapsedMs);
+            model.blendCollectionFrom(start, effect.source.x - x, effect.source.y - y, remaining);
+          }
         }
       }
     }

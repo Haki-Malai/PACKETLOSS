@@ -34,7 +34,7 @@ import { InputSystem } from '../systems/InputSystem';
 import { PacketMovementSystem } from '../systems/PacketMovementSystem';
 import { PowerupSystem } from '../systems/PowerupSystem';
 import { RenderSystem } from '../systems/RenderSystem';
-import { ScoreBonusSystem } from '../systems/ScoreBonusSystem';
+import { ScoreBonusSystem, type ScoreBonusPickup } from '../systems/ScoreBonusSystem';
 import { EndlessBonusSystem } from '../systems/EndlessBonusSystem';
 import { EndlessEncounterSystem } from '../systems/EndlessEncounterSystem';
 import { EndlessStreamingSystem } from '../systems/EndlessStreamingSystem';
@@ -216,10 +216,12 @@ export class GameCompositionRoot {
 
       const enemyAbilitySystem = new EnemyAbilitySystem(world, movementRules, portalService, gameplayRng);
       const collectibleSystem = new CollectibleSystem(world, tutorialPoints, stream?.initialPickupSeed);
+      /** Starts a presentation handoff only when the simulation awards an icon. */
+      const onBonusCollected = (pickup: ScoreBonusPickup): void => renderSystem?.absorbScoreBonus(pickup);
       const scoreBonusSystem = this.options.tutorialLesson
         ? undefined
-        : stream ? new EndlessBonusSystem(world, stream, endlessSeed)
-          : new ScoreBonusSystem(world, collectibleSystem, SCORE_BONUS_TILES[mapVariant]);
+        : stream ? new EndlessBonusSystem(world, stream, endlessSeed, onBonusCollected)
+          : new ScoreBonusSystem(world, collectibleSystem, SCORE_BONUS_TILES[mapVariant], onBonusCollected);
       const powerupSystem = this.options.tutorialLesson ? undefined
         : new PowerupSystem(world, movementRules, collectibleSystem, scoreBonusSystem, stream, portalService,
           () => enemyPacketCollisionSystem.hitPacket());

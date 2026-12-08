@@ -131,7 +131,7 @@ describe('RenderSystem point rendering regression', () => {
     renderSystem.destroy();
   });
 
-  it('starts absorbing a power star from its animated pose and keeps its source phase stable between rendered frames', () => {
+  it('absorbs from the exact animated star pose and smoothly turns and shrinks it between ticks', () => {
     const { world, renderSystem, collectibles, scene } = createPowerPointHarness();
     const power = scene.getObjectByName('pellets-power') as InstancedMesh;
     renderSystem.capturePreviousState();
@@ -152,10 +152,16 @@ describe('RenderSystem point rendering regression', () => {
     collectibles.update(60);
     renderSystem.render(0);
     const orientation = absorbed.quaternion.clone();
-    for (const alpha of [0.5, 1]) {
-      renderSystem.render(alpha);
-      expect(absorbed.quaternion.equals(orientation)).toBe(true);
-    }
+    const startSize = absorbed.scale.x;
+    renderSystem.render(0.5);
+    const middleAngle = orientation.angleTo(absorbed.quaternion);
+    const middleSize = absorbed.scale.x;
+    expect(middleAngle).toBeGreaterThan(0);
+    expect(middleSize).toBeLessThan(startSize);
+    renderSystem.render(1);
+    expect(orientation.angleTo(absorbed.quaternion)).toBeGreaterThan(middleAngle);
+    expect(absorbed.scale.x).toBeLessThan(middleSize);
+    expect(collectibles.getEatEffects()[0].elapsedMs).toBe(60);
     renderSystem.destroy();
   });
 });

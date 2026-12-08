@@ -19,15 +19,17 @@ export function resolveNextBlinkToggleAt(
   return nextToggleAtMs >= durationMs ? durationMs : nextToggleAtMs;
 }
 
-/** Samples the recovery cadence from simulation time, including authoritative online snapshots. */
+/** Samples the current blink and its interval for simulation, authoritative snapshots, and seekable previews. */
 export function sampleBlinkCadence(elapsedMs: number, durationMs: number,
-  intervals: { blinkStartIntervalMs: number; blinkEndIntervalMs: number }): { visible: boolean; nextToggleAtMs: number } {
-  if (elapsedMs >= durationMs) return { visible: true, nextToggleAtMs: 0 };
+  intervals: { blinkStartIntervalMs: number; blinkEndIntervalMs: number }): { visible: boolean; previousToggleAtMs: number; nextToggleAtMs: number } {
+  if (elapsedMs >= durationMs) return { visible: true, previousToggleAtMs: durationMs, nextToggleAtMs: 0 };
   let visible = true;
+  let previousToggleAtMs = 0;
   let nextToggleAtMs = resolveNextBlinkToggleAt(0, durationMs, intervals);
   while (nextToggleAtMs > 0 && elapsedMs >= nextToggleAtMs) {
     visible = !visible;
+    previousToggleAtMs = nextToggleAtMs;
     nextToggleAtMs = resolveNextBlinkToggleAt(nextToggleAtMs, durationMs, intervals);
   }
-  return { visible, nextToggleAtMs };
+  return { visible, previousToggleAtMs, nextToggleAtMs };
 }

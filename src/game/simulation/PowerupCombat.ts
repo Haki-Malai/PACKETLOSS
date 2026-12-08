@@ -299,13 +299,13 @@ function moveMissile(state: PowerupCombatState, projectile: PowerupProjectile, d
     if (victim && !victim.protected) recordHit(hits, { targetId: victim.id,
       position: interpolatePowerupPoint(victim.previous ?? victim, victim, deltaMs > EPSILON ? duration / deltaMs * contact : 1),
       timeMs: state.clockMs - deltaMs + duration * contact });
-    missileImpact(state, projectile.ownerId, point, projectile.angle, Math.max(0, duration * (1 - contact)));
+    missileImpact(state, projectile, Math.max(0, deltaMs - duration * contact));
     projectile.elapsedMs = rule.lifetimeMs;
   } else {
     Object.assign(projectile, to);
     projectile.elapsedMs += duration;
     if (projectile.elapsedMs >= rule.lifetimeMs - EPSILON) {
-      missileImpact(state, projectile.ownerId, to, projectile.angle, Math.max(0, deltaMs - duration));
+      missileImpact(state, projectile, Math.max(0, deltaMs - duration));
     }
   }
 }
@@ -315,10 +315,10 @@ function recordHit(hits: Map<string, TimedHit>, hit: TimedHit): void {
   if ((hits.get(hit.targetId)?.timeMs ?? Infinity) > hit.timeMs + EPSILON) hits.set(hit.targetId, hit);
 }
 
-/** Creates a non-damaging impact at the confirmed ground position. */
-function missileImpact(state: PowerupCombatState, ownerId: string, point: PowerupPoint,
-  angle: number, elapsedMs: number): void {
-  state.effects.push({ id: state.nextId++, ownerId, kind: 'missile', role: 'impact', ...point,
+/** Carries the flight's identity into its non-damaging impact at the confirmed contact position. */
+function missileImpact(state: PowerupCombatState, projectile: PowerupProjectile, elapsedMs: number): void {
+  const { id, ownerId, x, y, angle } = projectile;
+  state.effects.push({ id, ownerId, kind: 'missile', role: 'impact', x, y,
     angle, elapsedMs, durationMs: POWERUP_RULES.missile.impactDurationMs, radius: 0, length: 0 });
 }
 

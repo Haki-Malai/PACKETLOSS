@@ -22,6 +22,7 @@ export function MultiplayerViewport({ session }: { session: GameSession }) {
         && localPlayer.eliminatedAtTick === null && localPlayer.score > 0;
     const root = useRef<HTMLDivElement>(null);
     const canvas = useRef<HTMLCanvasElement>(null);
+    const closureWarning = useRef<HTMLParagraphElement>(null);
     const presentation = useRef<MultiplayerPresentationSession | null>(null);
     const sessionRef = useRef(session);
     const sendDirectionRef = useRef<(_direction: Direction) => void>(() => undefined);
@@ -251,6 +252,18 @@ export function MultiplayerViewport({ session }: { session: GameSession }) {
         ? 1 - shrinkTicks / RACE.shrinkEveryTicks
         : 1;
     const arenaSize = race ? 49 - race.shrinkStage * 2 : 49;
+    const closing = shrinkTicks > 0 && race?.phase === 'playing';
+    const spectating = !!localPlayer && localPlayer.eliminatedAtTick !== null
+        && localPlayer.deathMs <= 0 && race?.phase === 'playing';
+
+    useEffect(() => {
+        if (!closing) return;
+        // Updating the playback rate preserves the current pulse phase between server updates.
+        const pulse = closureWarning.current?.getAnimations?.().find(
+            (animation) => 'animationName' in animation && animation.animationName === 'packet-arena-warning-pulse'
+        );
+        pulse?.updatePlaybackRate(2 / (2 - shrinkProgress * 1.6));
+    }, [closing, shrinkProgress]);
 
     return (
         <section
@@ -290,24 +303,22 @@ export function MultiplayerViewport({ session }: { session: GameSession }) {
                     </li>
                 ))}
             </ol>
-            {shrinkTicks > 0 && race?.phase === 'playing' && (
-                <p
-                    className="packet-arena-warning"
-                    role="status"
-                    aria-live="polite"
-                    style={{
-                        animationDuration: `${2 - shrinkProgress * 1.6}s`,
-                        borderColor: `hsl(${38 - shrinkProgress * 34} 92% 62%)`,
-                        color: `hsl(${38 - shrinkProgress * 34} 92% 72%)`,
-                    }}
-                >
-                    WALL CLOSURE · {shrinkSeconds}s
-                </p>
-            )}
-            {localPlayer && localPlayer.eliminatedAtTick !== null && localPlayer.deathMs <= 0
-                && race?.phase === 'playing' && (
-                <p className="packet-spectating" role="status">SPECTATING</p>
-            )}
+            <p
+                ref={closureWarning}
+                className="packet-arena-warning packet-presence"
+                role="status"
+                aria-live="polite"
+                hidden={!closing}
+                aria-hidden={!closing}
+                style={{
+                    borderColor: `hsl(${38 - shrinkProgress * 34} 92% 62%)`,
+                    color: `hsl(${38 - shrinkProgress * 34} 92% 72%)`,
+                }}
+            >
+                WALL CLOSURE · {shrinkSeconds}s
+            </p>
+            <p className="packet-spectating packet-presence" role="status"
+                hidden={!spectating} aria-hidden={!spectating}>SPECTATING</p>
             {connection.warning && (
                 <p className="packet-race-warning" role="alert">
                     Server {connection.warning.reason} in{' '}

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { ViewTransition, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { IS_DEV } from '../../config/environment';
 import { useEnvironment } from '../../config/EnvironmentContext';
 import { getTutorialLesson, TUTORIAL_LESSONS } from '../tutorial/TutorialLesson';
@@ -25,7 +25,6 @@ export function GameShell(options: GameShellOptions) {
         pause,
     } = session;
     const root = useRef<HTMLDivElement>(null);
-    const surface = useRef<HTMLDivElement>(null);
     const ui = useRef<HTMLElement>(null);
     const menuViewport = useRef<HTMLDivElement>(null);
     const panel = useRef<HTMLDivElement>(null);
@@ -162,9 +161,9 @@ export function GameShell(options: GameShellOptions) {
             className="game-shell relative h-full w-full"
             data-menu-motion={store.getMotion()}
         >
-            <div ref={surface} inert={!localPlaying} hidden={!localPlaying} className="absolute inset-0">
+            <div inert={!localPlaying} hidden={!state.hasGame} className="absolute inset-0">
                 <div id="packet-scene" className="absolute inset-0" />
-                {state.ready && <Hud onPause={pause} gameState={state.gameState}
+                {state.ready && <Hud hidden={!localPlaying} onPause={pause} gameState={state.gameState}
                     onActivatePowerup={state.tutorialLesson ? undefined : session.activatePowerup} />}
             </div>
             {multiplayerPlaying && <MultiplayerViewport session={session} />}
@@ -176,31 +175,35 @@ export function GameShell(options: GameShellOptions) {
             <MenuInteraction value={claimPause}>
                 <section
                     ref={ui}
-                    className="packet-ui absolute inset-0 overflow-hidden"
+                    className="packet-ui packet-presence absolute inset-0 overflow-hidden"
                     aria-label="Game menu"
                     hidden={playing || developmentLoading}
+                    inert={playing || developmentLoading}
                     data-screen={state.screen}
                     data-backdrop={state.hasGame ? 'scene' : 'title'}
                     onPointerDownCapture={claimPause}
                 >
                     <Ambient />
-                    <div
-                        ref={menuViewport}
-                        className="packet-menu-viewport absolute inset-0 flex overflow-y-auto"
-                    >
-                        <MenuScreens
-                            key={state.screen}
-                            session={session}
-                            panelRef={panel}
-                            rootRef={root}
-                        />
-                    </div>
+                    <ViewTransition default="none" update="packet-crossfade">
+                        <div
+                            ref={menuViewport}
+                            className="packet-menu-viewport absolute inset-0 flex overflow-y-auto"
+                        >
+                            <MenuScreens
+                                key={state.screen}
+                                session={session}
+                                panelRef={panel}
+                                rootRef={root}
+                            />
+                        </div>
+                    </ViewTransition>
                 </section>
             </MenuInteraction>
             <aside
-                className="packet-tutorial-objective absolute flex flex-col gap-2"
+                className="packet-tutorial-objective packet-presence absolute flex flex-col gap-2"
                 role="status"
                 aria-live="polite"
+                aria-hidden={!localPlaying || !lesson}
                 hidden={!localPlaying || !lesson}
             >
                 {lesson && (

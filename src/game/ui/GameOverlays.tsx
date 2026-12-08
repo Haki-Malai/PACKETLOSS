@@ -11,10 +11,12 @@ import { MenuButton } from './MenuPanel';
 export function Hud({
     onPause,
     onActivatePowerup,
+    hidden = false,
     gameState = getDefaultGameStateStore(),
 }: {
     onPause: () => void;
     onActivatePowerup?: () => void;
+    hidden?: boolean;
     gameState?: GameStateStore;
 }) {
     const subscribeScore = useCallback((listener: () => void) => {
@@ -48,8 +50,9 @@ export function Hud({
     // HUD is rendered in DOM overlay; no canvas draw required.
     return (
         <div
-            className="packet-hud absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+            className="packet-hud packet-presence absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
             data-game-hud="true"
+            hidden={hidden}
         >
             <div className="packet-hud-section flex flex-col gap-1" data-hud-score="true">
                 <span className="packet-hud-label">Score</span>
@@ -58,7 +61,7 @@ export function Hud({
                 </span>
             </div>
             {bonus && (
-                <div className="packet-hud-section flex flex-col gap-1" data-hud-bonus={bonus.phase}>
+                <div key={bonus.phase} className="packet-hud-section packet-content-enter flex flex-col gap-1" data-hud-bonus={bonus.phase}>
                     <span className="packet-hud-label">{bonus.phase === 'active' ? 'Boost' : 'Pickups'}</span>
                     <span className="packet-hud-score" aria-label={bonus.phase === 'active'
                         ? `${bonus.kind} boost, ${bonus.multiplier} times, ${bonus.seconds} seconds active`
@@ -106,7 +109,7 @@ export function PowerupInventory({ status, onActivate, disabled = false }: {
                 aria-label={status.kind ? 'Use ' + POWERUP_LABELS[status.kind] : 'Weapon inventory empty'}
                 disabled={disabled || !status.kind || status.casting}
                 onClick={onActivate}>
-                <span>{status.kind ? POWERUP_LABELS[status.kind] : 'Empty'}</span>
+                <span key={status.kind} className="packet-content-enter">{status.kind ? POWERUP_LABELS[status.kind] : 'Empty'}</span>
                 <span className="text-packet-text-muted text-xs">{status.casting ? 'Casting…' : 'E · Use'}</span>
             </MenuButton>
         </div>
@@ -121,14 +124,14 @@ export function DebugOverlay({ store }: { store: DebugStore }) {
         <>
             <pre
                 id="runtime-debug-panel"
-                className={`${classes} top-[max(8px,env(safe-area-inset-top))]`}
+                className={`packet-presence ${classes} top-[max(8px,env(safe-area-inset-top))]`}
                 hidden={!snapshot.enabled}
             >
                 {snapshot.runtimeText}
             </pre>
             <pre
                 id="collision-debug-panel"
-                className={`${classes} top-[calc(52px+env(safe-area-inset-top))]`}
+                className={`packet-presence ${classes} top-[calc(52px+env(safe-area-inset-top))]`}
                 hidden={!snapshot.enabled}
             >
                 {snapshot.collisionText}

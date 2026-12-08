@@ -1,6 +1,6 @@
 import {
-  BufferGeometry, Group, InstancedMesh, Matrix4,
-  Mesh, MeshBasicMaterial, Object3D, Scene,
+  BufferGeometry, Group, InstancedMesh, MathUtils, Matrix4,
+  Mesh, MeshBasicMaterial, Object3D, Scene, Vector3,
 } from 'three';
 import { Camera3D } from '../../engine/camera3d';
 import { IS_DEV } from '../../config/environment';
@@ -19,16 +19,18 @@ import { MazeScene } from '../infrastructure/three/MazeScene';
 import { EndlessMazePresentation } from '../infrastructure/three/EndlessMazePresentation';
 import type { EndlessMazeStream } from '../domain/world/EndlessMazeStream';
 import { QuarantineWalls } from '../infrastructure/three/QuarantineWalls';
+import type { PowerupCombatState } from '../shared/offensivePowerups';
+import { LocalMissileFrame } from '../infrastructure/three/LocalMissileFrame';
 import { TrojanDisguise } from '../infrastructure/three/TrojanDisguise';
 import { createEatEffectMesh, samplePickupRotation, sampleEatEffect, setPointTransform } from '../infrastructure/three/PickupPresentation';
 import { addGameplayLighting } from '../infrastructure/three/ScenePresentation';
 import { TutorialMarker } from '../infrastructure/three/TutorialMarker';
-import { samplePickupPulse } from '../shared/pickupEffects';
+import { samplePickupPulse, STAR_ABSORPTION_DURATION_MS } from '../shared/pickupEffects';
 import { ENEMY_EAT_DURATION_MS } from '../shared/enemyEating';
 import { CollectibleKind, CollectibleSystem, EatEffect } from './CollectibleSystem';
 import { EntityPresentation } from './EntityPresentation';
 import { resolveEnemyAppearance } from './resolveEnemyAppearance';
-import type { ScoreBonusSystem } from './ScoreBonusSystem';
+import type { ScoreBonusPickup, ScoreBonusSystem } from './ScoreBonusSystem';
 import { PowerupPresentation } from '../infrastructure/three/PowerupPresentation';
 import type { PowerupActorPresentation } from '../infrastructure/three/PowerupPresentation';
 
@@ -44,6 +46,7 @@ export class RenderSystem {
   private readonly pickupTarget: Object3D;
   private readonly cancelledPickups = new WeakSet<EatEffect>();
   private readonly enemies = new Map<EnemyEntity, Group>();
+  private readonly previousEnemyCollapseMs = new Map<EnemyEntity, number>();
   private readonly enemyEating = new Map<EnemyEntity, EnemyEatPresentation>();
   private readonly cancelledEnemyEating = new Set<EnemyEntity>();
   private readonly points = new Map<CollectibleKind, InstancedMesh>();
@@ -55,12 +58,19 @@ export class RenderSystem {
   private readonly pointMatrix = new Matrix4();
   private readonly powerPoints: Array<{ x: number; y: number }> = [];
   private readonly bonusModels = new Map<ScoreBonusKind, Group[]>();
+  private readonly bonusTarget = new Vector3();
+  private bonusIntakes: Array<Pick<ScoreBonusPickup, 'kind' | 'x' | 'y'> & {
+    startedAt: number; packetTile: TilePosition;
+  }> = [];
   private lastPointCount = -1;
   private lastPointRevision = -1;
   private lastBonusCount = -1;
   private lastPowerupCount = -1;
   private animationTime = 0;
   private previousAnimationTime = 0;
+  private previousCombat?: PowerupCombatState;
+  private previousCombatTimeMs = 0;
+  private readonly missileFrame = new LocalMissileFrame();
   private motionX = 0;
   private motionY = 0;
   private motionAmount = 0;
@@ -144,9 +154,14 @@ export class RenderSystem {
     }
   }
 
+  /** Captures the start of the fixed step for display-frame interpolation of actors and effects. */
   capturePreviousState(): void {
     this.presentation.capturePreviousState();
+    for (const enemy of this.enemies.keys()) this.previousEnemyCollapseMs.set(enemy, enemy.eatenElapsedMs ?? 0);
     this.previousAnimationTime = this.animationTime;
+    this.previousCombat = this.world.powerupCombat;
+    this.previousCombatTimeMs = this.previousCombat.clockMs;
+    this.missileFrame.capture(this.previousCombat);
     this.previousMotionAmount = this.motionAmount;
     this.previousDeathRemainingMs = this.world.packet.deathAnimationRemainingMs;
     this.previousEnemyEatRemainingMs = this.world.packet.enemyEatRemainingMs;
@@ -155,6 +170,8 @@ export class RenderSystem {
   /** Refreshes streamed geometry and keeps interpolation continuous after a map shift. */
   onEndlessShift(pixels: number): void {
     this.presentation.translateY(pixels);
+    for (const intake of this.bonusIntakes) intake.y += pixels;
+    this.missileFrame.translateY(pixels, this.world.powerupCombat);
     this.pickupPhaseOffsetY -= pixels;
     if (this.maze instanceof EndlessMazePresentation) this.maze.onShift();
     else {
@@ -176,6 +193,7 @@ export class RenderSystem {
   update(deltaMs: number): void {
     if (this.destroyed || !this.world.isMoving) return;
     this.animationTime += deltaMs / 1000;
+    this.missileFrame.record(this.world.powerupCombat);
     this.presentation.recordCurrentState(deltaMs);
     const previous = this.presentation.getPosition(this.world.packet, 0);
     if (previous === this.world.packet || this.world.packet.deathAnimationRemainingMs > 0) {
@@ -205,13 +223,15 @@ export class RenderSystem {
     if (this.destroyed) return;
     this.camera.present(alpha, this.renderer.pixelRatio);
     const animationAlpha = this.world.isMoving ? clamp(alpha, 0, 1) : 1;
+    const presentationTime = lerp(this.previousAnimationTime, this.animationTime, animationAlpha);
+    const renderLagMs = (this.animationTime - presentationTime) * 1000;
     const activePickups = this.collectibles.getEatEffects();
     if (this.world.packet.deathAnimationRemainingMs > 0) {
       for (const effect of activePickups) this.cancelledPickups.add(effect);
     }
     let pickupPulse = 0;
     for (const effect of activePickups) {
-      if (!this.cancelledPickups.has(effect)) pickupPulse = Math.max(pickupPulse, samplePickupPulse(effect.elapsedMs));
+      if (!this.cancelledPickups.has(effect)) pickupPulse = Math.max(pickupPulse, samplePickupPulse(effect.elapsedMs - renderLagMs));
     }
     this.assets.setPacketFrame(this.packet, pickupPulse * 3);
     this.assets.setPacketMotion(this.packet, this.motionX, this.motionY,
@@ -238,7 +258,7 @@ export class RenderSystem {
     this.packet.visible = this.isPacketVisible();
 
     this.enemies.forEach((model, enemy) => {
-      model.visible = enemy.active;
+      this.assets.setEnemyActive(model, enemy.active, presentationTime);
       if (!enemy.active) {
         this.assets.setEnemyAppearance(model, enemy.key, false, 0);
         this.assets.setEnemyReturnProgress(model, null, true);
@@ -246,23 +266,28 @@ export class RenderSystem {
       }
       const position = this.presentation.getPosition(enemy, alpha);
       model.position.set(position.x, 0, position.y);
-      const collapsing = enemy.state.dead && enemy.eatenElapsedMs !== null && enemy.eatenElapsedMs < ENEMY_EAT_DURATION_MS;
+      const collapseMs = this.presentedEnemyCollapseMs(enemy, animationAlpha);
+      const collapsing = enemy.state.dead && collapseMs < ENEMY_EAT_DURATION_MS;
       this.assets.setEnemyAppearance(model, collapsing ? 'scared' : resolveEnemyAppearance(this.world, enemy), collapsing || enemy.state.scared);
       this.assets.setEnemyReturnProgress(model,
-        enemy.state.dead ? Math.min(1, (enemy.eatenElapsedMs ?? ENEMY_EAT_DURATION_MS) / ENEMY_EAT_DURATION_MS) : null);
-      this.trojans.get(enemy)?.sync(enemy.disguised, enemy.revealRemainingMs, enemy.disguiseRemainingMs);
+        enemy.state.dead ? collapseMs / ENEMY_EAT_DURATION_MS : null);
+      this.trojans.get(enemy)?.sync(enemy.disguised, enemy.revealRemainingMs > 0 ? enemy.revealRemainingMs + renderLagMs : 0,
+        enemy.disguiseRemainingMs + renderLagMs);
     });
-    const presentationTime = lerp(this.previousAnimationTime, this.animationTime, animationAlpha);
-    this.powerups?.sync(this.world.powerupCombat, this.world.powerupPickups, this.powerupActors);
+    const combat = this.world.powerupCombat;
+    const sameCombat = this.previousCombat === combat;
+    const combatTime = sameCombat ? lerp(this.previousCombatTimeMs, combat.clockMs, animationAlpha) : combat.clockMs;
+    this.powerups?.sync(combat, this.world.powerupPickups, this.powerupActors, combatTime,
+      sameCombat ? this.missileFrame : undefined);
     this.assets.sampleAnimation(presentationTime);
     this.assets.facePacket(this.packet, this.camera.camera);
     this.syncPoints(presentationTime);
     this.syncScoreBonus(presentationTime);
-    this.syncEffects();
-    this.syncEnemyEating();
-    this.enemyEffects.sync(this.world.enemyEffects, this.world.lagZones);
-    this.maze.syncQuarantineWalls(this.world.quarantineWalls);
-    this.quarantineWalls.sync(this.world.quarantineWalls);
+    this.syncEffects(renderLagMs);
+    this.syncEnemyEating(animationAlpha);
+    this.enemyEffects.sync(this.world.enemyEffects, this.world.lagZones, renderLagMs);
+    this.maze.syncQuarantineWalls(this.world.quarantineWalls, renderLagMs);
+    this.quarantineWalls.sync(this.world.quarantineWalls, renderLagMs);
     this.tutorialMarker?.sync(this.getTutorialMarkers?.() ?? []);
     this.debug?.sync();
     this.renderer.render(this.scene, this.camera.camera);
@@ -276,6 +301,7 @@ export class RenderSystem {
     this.debug?.dispose();
     this.points.forEach((mesh) => mesh.dispose());
     this.bonusModels.clear();
+    this.bonusIntakes.length = 0;
     this.effects.forEach((mesh) => mesh.material.dispose());
     this.effects.clear();
     this.enemyEating.forEach((effect) => effect.dispose());
@@ -330,12 +356,26 @@ export class RenderSystem {
     power.computeBoundingSphere();
   }
 
-  /** Shows each available authored pickup using its model prepared at startup. */
+  /** Carries an awarded icon's continuing spin and hover into a short pull toward the Packet. */
+  absorbScoreBonus({ kind, x, y }: ScoreBonusPickup): void {
+    if (!this.destroyed) this.bonusIntakes.push({ kind, x, y, startedAt: this.animationTime, packetTile: this.world.packet.tile });
+  }
+
+  /** Shares the prepared icon pool between standing and absorbing pickups, retiring surplus section copies. */
   private syncScoreBonus(timeSeconds: number): void {
+    if (this.bonusIntakes.length) {
+      // Portals and respawns replace the tile object; ordinary travel and rolling sections retain it.
+      this.bonusIntakes = this.bonusIntakes.filter((intake) => !this.world.outcome && this.world.packet.deathAnimationRemainingMs <= 0
+        && this.world.scoreBonusMultiplier > 1 && intake.packetTile === this.world.packet.tile
+        && (timeSeconds - intake.startedAt) * 1000 < STAR_ABSORPTION_DURATION_MS);
+      this.pickupTarget.getWorldPosition(this.bonusTarget);
+    }
     const pickups = this.scoreBonuses?.getPickups() ?? [];
     for (const [kind, models] of this.bonusModels) {
       const matching = pickups.filter((pickup) => pickup.kind === kind);
-      while (models.length < matching.length) {
+      const absorbing = this.bonusIntakes.filter((intake) => intake.kind === kind);
+      const count = matching.length + absorbing.length;
+      while (models.length < count) {
         const model = this.assets.createScoreBonus(kind);
         if (!model) break;
         model.name = `score-bonus-${kind}-${models.length + 1}`;
@@ -343,19 +383,24 @@ export class RenderSystem {
         models.push(model);
         this.scene.add(model);
       }
-      while (models.length > Math.max(1, matching.length)) this.scene.remove(models.pop()!);
+      while (models.length > Math.max(1, count)) this.scene.remove(models.pop()!);
       models.forEach((model, index) => {
-        const pickup = matching[index];
+        const intake = absorbing[index - matching.length];
+        const pickup = matching[index] ?? intake;
         model.visible = Boolean(pickup);
         if (!pickup) return;
         model.position.set(pickup.x, 2.9 + Math.sin(timeSeconds * 3) * 0.25, pickup.y);
         samplePickupRotation(model.quaternion, pickup.x, pickup.y, timeSeconds,
           pickup.y + this.pickupPhaseOffsetY);
+        const pull = intake ? MathUtils.smootherstep((timeSeconds - intake.startedAt) * 1000, 0, STAR_ABSORPTION_DURATION_MS) : 0;
+        if (intake) model.position.lerp(this.bonusTarget, pull);
+        model.scale.setScalar(2.2 * (1 - pull));
       });
     }
   }
 
-  private syncEffects(): void {
+  /** Samples absorption between ticks while anchoring the original star orientation to the collection time. */
+  private syncEffects(renderLagMs: number): void {
     const active = this.collectibles.getEatEffects();
     this.effects.forEach((mesh, effect) => {
       if (!active.includes(effect)) {
@@ -377,15 +422,23 @@ export class RenderSystem {
         this.scene.add(mesh);
       }
       sampleEatEffect(mesh, effect, this.pickupTarget,
-        this.animationTime - effect.elapsedMs / 1000, effect.y + this.pickupPhaseOffsetY);
+        this.animationTime - effect.elapsedMs / 1000, effect.y + this.pickupPhaseOffsetY, effect.elapsedMs - renderLagMs);
     }
   }
 
-  /** Plays intake only for contact defeats; weapon casualties collapse into their return bug in place. */
-  private syncEnemyEating(): void {
+  /** Interpolates the shell and intake together, including the final frame where the return timer stops advancing. */
+  private presentedEnemyCollapseMs(enemy: EnemyEntity, alpha: number): number {
+    const elapsed = enemy.eatenElapsedMs;
+    if (elapsed === null) return ENEMY_EAT_DURATION_MS;
+    const previous = Math.min(this.previousEnemyCollapseMs.get(enemy) ?? elapsed, elapsed);
+    return lerp(previous, elapsed, alpha);
+  }
+
+  /** Plays intake for contact defeats at the displayed shell pose. */
+  private syncEnemyEating(alpha: number): void {
     for (const [enemy, model] of this.enemies) {
-      const elapsed = enemy.eatenElapsedMs;
-      const active = enemy.active && enemy.state.dead && enemy.defeatCause === 'contact' && elapsed !== null && elapsed < ENEMY_EAT_DURATION_MS;
+      const elapsed = this.presentedEnemyCollapseMs(enemy, alpha);
+      const active = enemy.active && enemy.state.dead && enemy.defeatCause === 'contact' && elapsed < ENEMY_EAT_DURATION_MS;
       let effect = this.enemyEating.get(enemy);
       if (!active) {
         if (effect) {

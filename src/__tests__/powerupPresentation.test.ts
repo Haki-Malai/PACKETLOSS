@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
-import { Box3, BufferGeometry, Camera, Group, Material, Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { Box3, BufferGeometry, Camera, Group, Material, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PowerupAssets, OFFENSIVE_POWERUP_ASSETS, type PowerupAssetRole } from '../game/infrastructure/three/PowerupAssets';
 import { PowerupPresentation, type PowerupActorPresentation } from '../game/infrastructure/three/PowerupPresentation';
+import { LocalMissileFrame } from '../game/infrastructure/three/LocalMissileFrame';
 import { HologramPacket } from '../game/infrastructure/three/HologramPacket';
-import { createPowerupCombatState } from '../game/simulation/PowerupCombat';
+import { activatePowerup, createPowerupCombatState, stepPowerupCombat } from '../game/simulation/PowerupCombat';
 import { isPowerupKind, samplePowerupRadius, type PowerupEffect } from '../game/shared/offensivePowerups';
 
 /** Reads actual authored assets without a browser, dev server, or renderer. */
@@ -389,6 +390,101 @@ describe('Offensive powerup presentation', () => {
     combat.effects[0].elapsedMs = 301;
     presentation.sync(combat, [], actors);
     expect(presentation.group.children).toHaveLength(0);
+    presentation.dispose(); assets.dispose();
+  });
+
+  it('starts each weapon collection at its exact spinning ground pose, including when seeking backward', async () => {
+    vi.stubGlobal('fetch', fetchModel);
+    const assets = await PowerupAssets.load(), presentation = new PowerupPresentation(assets);
+    for (const kind of ['blast', 'reverse-blast', 'laser', 'missile'] as const) {
+      const pickup = assets.create(kind, 'pickup');
+      pickup.group.position.set(4, 0, 10);
+      pickup.sample(4200);
+      const position = pickup.pickupHover!.getWorldPosition(new Vector3());
+      const orientation = pickup.pickupHover!.getWorldQuaternion(new Quaternion());
+      const combat = createPowerupCombatState();
+      combat.clockMs = 4300;
+      combat.effects.push({ ...attack(kind, 100), role: 'collection', source: { x: 4, y: 10 }, durationMs: 300 });
+      presentation.sync(combat, [], new Map());
+      presentation.sync(combat, [], new Map(), 4200);
+      const hover = presentation.group.getObjectsByProperty('type', 'Object3D')
+        .find((node) => node.name.includes('collect-pickup-hover'));
+      expect(hover!.getWorldPosition(new Vector3()).distanceTo(position)).toBeLessThan(0.00001);
+      expect(hover!.getWorldQuaternion(new Quaternion()).angleTo(orientation)).toBeLessThan(0.001);
+      presentation.sync(combat, [], new Map(), 4290);
+      const midTurn = hover!.getWorldQuaternion(new Quaternion());
+      presentation.sync(combat, [], new Map(), 4291);
+      expect(hover!.getWorldQuaternion(new Quaternion()).angleTo(midTurn)).toBeLessThan(0.15);
+      presentation.sync(null, [], new Map());
+      assets.release(pickup);
+    }
+    presentation.dispose(); assets.dispose();
+  });
+
+  it('renders local missile flight on both sides of a corner between simulation steps', async () => {
+    vi.stubGlobal('fetch', fetchModel);
+    const assets = await PowerupAssets.load(), presentation = new PowerupPresentation(assets);
+    const combat = createPowerupCombatState();
+    combat.clockMs = 1000;
+    combat.projectiles.push({ id: 8, ownerId: 'packet', targetId: null, x: 18, y: 24,
+      angle: 0, elapsedMs: 0, turns: [] });
+    const previous = new LocalMissileFrame();
+    previous.capture(combat);
+    combat.clockMs = 1100;
+    Object.assign(combat.projectiles[0], { x: 24, y: 28, angle: Math.PI / 2, elapsedMs: 100,
+      turns: [{ x: 24, y: 24, angle: Math.PI / 2, elapsedMs: 60 }] });
+    presentation.sync(combat, [], new Map(), 1030, previous);
+    const missile = presentation.group.getObjectByName('projectile:8')!;
+    expect(missile.position.toArray()).toEqual([21, 0, 24]);
+    presentation.sync(combat, [], new Map(), 1080, previous);
+    expect(missile.position.toArray()).toEqual([24, 0, 26]);
+    expect(combat.projectiles[0]).toMatchObject({ x: 24, y: 28, elapsedMs: 100 });
+    presentation.dispose(); assets.dispose();
+  });
+
+  it('switches from launch to flight to confirmed impact at the displayed time inside each step', async () => {
+    vi.stubGlobal('fetch', fetchModel);
+    const assets = await PowerupAssets.load(), presentation = new PowerupPresentation(assets);
+    const combat = createPowerupCombatState(), frame = new LocalMissileFrame();
+    const owner = { id: 'packet', x: 24, y: 24, radius: 1, active: true };
+    const target = { ...owner, id: 'enemy', x: 29.2 };
+    const walls = { width: 64, height: 64, solid: new Uint8Array(64 * 64), tileSize: 16 };
+    const packet = new Group();
+    packet.position.set(24, 0, 24);
+    const actors = new Map([['packet', { group: packet, setPose: () => undefined }]]);
+    activatePowerup(combat, owner.id, 'missile', 'right');
+    stepPowerupCombat(combat, 992, [owner, target], walls, 100);
+    frame.capture(combat);
+    stepPowerupCombat(combat, 8, [owner, target], walls, 100);
+    frame.record(combat);
+    stepPowerupCombat(combat, 8, [owner, target], walls, 100);
+    frame.record(combat);
+    presentation.sync(combat, [], actors, 996, frame);
+    expect(presentation.group.getObjectByName('launch:1')).toBeDefined();
+    const flight = presentation.group.getObjectByName('projectile:1')!;
+    expect(flight.visible).toBe(false);
+    presentation.sync(combat, [], actors, 1004, frame);
+    expect(presentation.group.getObjectByName('launch:1')).toBeUndefined();
+    expect(flight.visible).toBe(true);
+    expect(flight.position.x).toBeCloseTo(24.8);
+
+    // Streaming replaces the live flight after the released cast has already left the cast list.
+    combat.projectiles = combat.projectiles.map((projectile) => ({ ...projectile, y: projectile.y + 16 }));
+    frame.translateY(16, combat);
+    packet.position.z += 16;
+    owner.y += 16;
+    target.y += 16;
+    presentation.sync(combat, [], actors, 1004, frame);
+    expect(flight.position.z).toBe(40);
+    frame.capture(combat);
+    stepPowerupCombat(combat, 16, [owner, target], walls, 100);
+    frame.record(combat);
+    presentation.sync(combat, [], actors, 1009, frame);
+    expect(flight.position.x).toBeCloseTo(25.8);
+    expect(presentation.group.getObjectByName('effect:1')).toBeUndefined();
+    presentation.sync(combat, [], actors, 1012, frame);
+    expect(presentation.group.getObjectByName('projectile:1')).toBeUndefined();
+    expect(presentation.group.getObjectByName('effect:1')!.position.x).toBeCloseTo(26.2);
     presentation.dispose(); assets.dispose();
   });
 

@@ -9,7 +9,7 @@ import {
 import type { EnemyKey } from '../../game/domain/entities/EnemyEntity';
 import { createEmptyCollisionTile } from '../../game/domain/world/CollisionGrid';
 import type { EnemyEffect, LagZone, QuarantineWall, WorldMapData } from '../../game/domain/world/WorldState';
-import { ArcadeAssets } from '../../game/infrastructure/three/ArcadeAssets';
+import { ArcadeAssets, ENEMY_WARNING_BLEND_MS } from '../../game/infrastructure/three/ArcadeAssets';
 import { MULTIPLAYER_PACKET_APPEARANCES } from '../../game/infrastructure/three/PacketAppearances';
 import { PacketLabels } from '../../game/infrastructure/three/PacketLabels';
 import { EnemyEffects } from '../../game/infrastructure/three/EnemyEffects';
@@ -22,7 +22,7 @@ import {
   createEatEffectMesh, sampleEatEffect, setPointTransform,
 } from '../../game/infrastructure/three/PickupPresentation';
 import { addGameplayLighting, createMazeFloorMaterial } from '../../game/infrastructure/three/ScenePresentation';
-import { resolveNextBlinkToggleAt } from '../../game/shared/blinkCadence';
+import { sampleBlinkCadence } from '../../game/shared/blinkCadence';
 import { createEatEffect, samplePickupPulse, type CollectibleKind } from '../../game/shared/pickupEffects';
 import { ENEMY_EAT_DURATION_MS } from '../../game/shared/enemyEating';
 import { ASSET_CATALOG, ENEMY_IDENTITIES, type AssetPreviewEntry } from './assetCatalog';
@@ -244,9 +244,10 @@ export class AssetPreviewScene {
     let visible = true;
     if (id === 'player-death') {
       if (elapsed < PACKET_DEATH_ANIMATION.durationMs) deathProgress = elapsed / PACKET_DEATH_ANIMATION.durationMs;
-      else visible = blinkAt(elapsed - PACKET_DEATH_ANIMATION.durationMs, PACKET_DEATH_RECOVERY.durationMs, true);
+      else visible = sampleBlinkCadence(elapsed - PACKET_DEATH_ANIMATION.durationMs,
+        PACKET_DEATH_RECOVERY.durationMs, PACKET_DEATH_RECOVERY).visible;
     } else if (id === 'player-recovery') {
-      visible = blinkAt(elapsed, PACKET_DEATH_RECOVERY.durationMs, true);
+      visible = sampleBlinkCadence(elapsed, PACKET_DEATH_RECOVERY.durationMs, PACKET_DEATH_RECOVERY).visible;
     } else if (id === 'player-portal') {
       visible = elapsed >= PACKET_PORTAL_BLINK.durationMs || Math.floor(elapsed / PACKET_PORTAL_BLINK.intervalMs) % 2 === 0;
     }
@@ -269,12 +270,12 @@ export class AssetPreviewScene {
 
     if (this.entry.category === 'Enemies') {
       const key = this.enemyKey();
-      const scared = id.endsWith('-scared') || (id.endsWith('-warning') && !blinkAt(elapsed, ENEMY_SCARED_WARNING_DURATION_MS, false));
       const scaredExpression = id.endsWith('-scared') || id.endsWith('-warning');
       const scaredAmount = id.endsWith('-scared')
         ? MathUtils.smootherstep(elapsed, 0, 240) * (1 - MathUtils.smootherstep(elapsed, duration - 320, duration))
         : scaredExpression ? 1 : 0;
-      this.assets.setEnemyAppearance(this.enemies.get(key)!, scared ? 'scared' : key, scaredExpression, scaredAmount);
+      this.assets.setEnemyAppearance(this.enemies.get(key)!, scaredExpression ? 'scared' : key, scaredExpression, scaredAmount,
+        id.endsWith('-warning') ? warningTintAt(elapsed) : undefined);
       this.sampleEnemyDemo(elapsed);
       if (id.endsWith('-returning')) {
         const enemy = this.enemies.get(key)!;
@@ -288,7 +289,7 @@ export class AssetPreviewScene {
       this.assets.setEnemyAppearance(enemy, 'scared', true, 1);
       this.assets.setEnemyReturnProgress(enemy, Math.min(1, elapsed / ENEMY_EAT_DURATION_MS), true);
     }
-    this.assets.sampleAnimation(elapsed / 1000);
+    this.assets.sampleAnimation(elapsed / 1000, true);
     this.assets.facePacket(this.packet, camera);
     this.labels.get(this.packet)?.faceCamera(camera);
     if (this.enemyEating) {
@@ -407,7 +408,7 @@ export class AssetPreviewScene {
       const count = Math.min(this.spamCopies.length, Math.floor(elapsed / ENEMY_CONFIG.spam.splitIntervalMs));
       const offsets = [[-TILE_SIZE, 0], [TILE_SIZE, 0], [0, TILE_SIZE]];
       this.spamCopies.forEach((copy, index) => {
-        copy.visible = index < count;
+        this.assets.setEnemyActive(copy, index < count, elapsed / 1000, (index + 1) * ENEMY_CONFIG.spam.splitIntervalMs / 1000);
         copy.position.set(CENTER + offsets[index][0], 0, CENTER + offsets[index][1]);
       });
       if (count > 0) effects.push({ kind: 'split', x: CENTER, y: CENTER, radius: TILE_SIZE,
@@ -430,10 +431,12 @@ export class AssetPreviewScene {
         ageMs: elapsed - 500, durationMs: 650 });
     }
     if (id === 'enemy-trojan-disguise') {
-      this.trojanDisguise?.sync(elapsed < 2000, elapsed >= 2000 ? Math.max(0, 2900 - elapsed) : 0,
-        elapsed < 2000 ? ENEMY_CONFIG.trojan.disguiseDurationMs - elapsed : 0);
-      if (elapsed >= 2000 && elapsed < 2900) effects.push({
-        kind: 'trojan', x: CENTER, y: CENTER, radius: TILE_SIZE * 1.5, ageMs: elapsed - 2000, durationMs: 900,
+      const revealAge = elapsed - 2000;
+      const grace = ENEMY_CONFIG.trojan.revealGraceMs;
+      this.trojanDisguise?.sync(revealAge < 0, Math.max(0, grace - revealAge),
+        ENEMY_CONFIG.trojan.disguiseDurationMs - elapsed, true);
+      if (revealAge >= 0 && revealAge < grace) effects.push({
+        kind: 'trojan', x: CENTER, y: CENTER, radius: TILE_SIZE * 1.5, ageMs: revealAge, durationMs: grace,
       });
     }
     this.maze?.syncQuarantineWalls(walls);
@@ -469,15 +472,12 @@ function patrolAt(elapsedMs: number, speed: number): { x: number; y: number } {
   return { x: CENTER - TILE_SIZE, y: CENTER + TILE_SIZE - (distance - edge * 3) };
 }
 
-function blinkAt(elapsedMs: number, durationMs: number, initial: boolean): boolean {
-  if (elapsedMs >= durationMs) return true;
-  let visible = initial;
-  let next = resolveNextBlinkToggleAt(0, durationMs, PACKET_DEATH_RECOVERY);
-  while (next > 0 && elapsedMs >= next) {
-    visible = !visible;
-    next = resolveNextBlinkToggleAt(next, durationMs, PACKET_DEATH_RECOVERY);
-  }
-  return visible;
+/** Reconstructs a scared warning's current color blend directly from the preview playhead. */
+function warningTintAt(elapsedMs: number): number {
+  const blink = sampleBlinkCadence(elapsedMs, ENEMY_SCARED_WARNING_DURATION_MS, PACKET_DEATH_RECOVERY);
+  if (!blink.previousToggleAtMs || !blink.nextToggleAtMs) return Number(blink.visible);
+  const blend = MathUtils.smootherstep(elapsedMs - blink.previousToggleAtMs, 0, ENEMY_WARNING_BLEND_MS);
+  return blink.visible ? blend : 1 - blend;
 }
 
 function buildPreviewMap(id: string, transform: AssetPreviewTransform): WorldMapData {

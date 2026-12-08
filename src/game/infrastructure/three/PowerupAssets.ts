@@ -9,6 +9,8 @@ import { disposeGlbResources, loadGlbCollection } from './GlbResources';
 
 export type PowerupAssetRole = 'pickup' | 'effect' | 'projectile' | 'launch' | 'impact' | 'packet-companion' | 'collection';
 export const OFFENSIVE_POWERUP_ASSETS = manifest.assets.filter(({ kind }) => kind !== 'magnet');
+const identityRotation = new Quaternion();
+const collectionOffset = new Quaternion();
 
 export interface PowerupPose {
   position: Vector3;
@@ -18,10 +20,21 @@ export interface PowerupPose {
   angle: number;
 }
 
+/** Locates the authored hover transform shared by the pickup and collection clips. */
+function findPickupHover(scene: Group): Object3D | undefined {
+  let hover: Object3D | undefined;
+  scene.traverse((node) => {
+    if (!(node instanceof Mesh) && node.name.includes('pickup-hover')) hover = node;
+  });
+  return hover;
+}
+
 /** An independently seekable clone; its geometry remains owned by the asset library. */
 export class PowerupModel {
   readonly group = new Group();
   readonly scene: Group;
+  readonly pickupHover?: Object3D;
+  private readonly restHover?: Object3D;
   private readonly mixer: AnimationMixer;
   private readonly action: AnimationAction;
   private readonly materials = new Set<Material>();
@@ -36,6 +49,8 @@ export class PowerupModel {
     const clip = model.animations.find(({ name }) => name === clipName);
     if (!clip) throw new Error(`Missing powerup animation: ${clipName}`);
     this.scene = model.scene.clone(true);
+    this.pickupHover = findPickupHover(this.scene);
+    this.restHover = this.pickupHover && model.scene.getObjectByName(this.pickupHover.name);
     const clones = new Map<Material, Material>();
     this.scene.traverse((object) => {
       if (!(object instanceof Mesh)) return;
@@ -71,6 +86,17 @@ export class PowerupModel {
     this.action.reset().play();
     const duration = this.action.getClip().duration;
     this.mixer.setTime(this.loop ? this.elapsedMs / 1000 : Math.min(duration, this.elapsedMs / 1000));
+  }
+
+  /** Fades a fixed ground-pose offset out of the authored spin, preserving its rotation through half turns. */
+  blendCollectionFrom(ground: Object3D, offsetX: number, offsetZ: number, weight: number): void {
+    const hover = this.pickupHover, rest = this.restHover;
+    if (!hover || !rest) return;
+    hover.position.x += (offsetX + ground.position.x - rest.position.x) * weight;
+    hover.position.y += (ground.position.y - rest.position.y) * weight;
+    hover.position.z += (offsetZ + ground.position.z - rest.position.z) * weight;
+    collectionOffset.copy(rest.quaternion).invert().premultiply(ground.quaternion).slerp(identityRotation, 1 - weight);
+    hover.quaternion.premultiply(collectionOffset);
   }
 
   /** Adapts an authored beam span; portal continuations omit charge effects and impacts wait for solid contact. */
@@ -141,6 +167,7 @@ export class PowerupModel {
 /** Owns the offensive models while every pickup and attack owns its animation clone. */
 export class PowerupAssets {
   private readonly instances = new Set<PowerupModel>();
+  private readonly hoverSamplers = new Map<PowerupKind, { hover: Object3D; mixer: AnimationMixer }>();
   private disposed = false;
 
   /** Takes ownership of parsed templates, which are never attached to a gameplay scene. */
@@ -163,6 +190,25 @@ export class PowerupAssets {
     return instance;
   }
 
+  /** Reconstructs the ground pickup pose at collection time, even when the first snapshot arrives mid-absorption. */
+  samplePickupHover(kind: PowerupKind, timeMs: number): Object3D {
+    let sampler = this.hoverSamplers.get(kind);
+    if (!sampler) {
+      const entry = OFFENSIVE_POWERUP_ASSETS.find((candidate) => candidate.kind === kind && candidate.role === 'pickup');
+      const model = entry && this.models.get(entry.file);
+      const hover = model && findPickupHover(model.scene)?.clone(false);
+      const clip = model?.animations.find((candidate) => candidate.name === entry?.clip);
+      if (!hover || !clip || this.disposed) throw new Error(`Missing pickup hover: ${kind}`);
+      // Pickup clips animate only this transform. Its sampler never needs meshes or materials.
+      const mixer = new AnimationMixer(hover);
+      mixer.clipAction(clip).play();
+      sampler = { hover, mixer };
+      this.hoverSamplers.set(kind, sampler);
+    }
+    sampler.mixer.setTime(Math.max(0, timeMs) / 1000);
+    return sampler.hover;
+  }
+
   /** Removes an instance from ownership as soon as its simulation effect expires. */
   release(instance: PowerupModel): void {
     instance.dispose();
@@ -175,6 +221,11 @@ export class PowerupAssets {
     this.disposed = true;
     for (const instance of this.instances) instance.dispose();
     this.instances.clear();
+    for (const { mixer, hover } of this.hoverSamplers.values()) {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(hover);
+    }
+    this.hoverSamplers.clear();
     disposeGlbResources([...this.models.values()].map(({ scene }) => scene));
   }
 }

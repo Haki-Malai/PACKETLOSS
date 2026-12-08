@@ -1,4 +1,4 @@
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { BoxGeometry, Group, MathUtils, Mesh, MeshBasicMaterial, Vector3 } from 'three';
 import { ENEMY_CONFIG } from '../../../config/constants';
 import type { QuarantineWall } from '../../domain/world/WorldState';
 import { WALL_HEIGHT } from './MazeGeometry';
@@ -36,13 +36,14 @@ export class QuarantineWalls {
     }
   }
 
-  /** Samples the brief construction beam without allocating presentation resources. */
-  sync(records: readonly QuarantineWall[]): void {
+  /** Draws the beam from its source to the new wall, then fades it on the interpolated simulation clock. */
+  sync(records: readonly QuarantineWall[], renderLagMs = 0): void {
     if (this.disposed) return;
     this.walls.forEach(({ group, beam }, index) => {
       const record = records[index];
       group.visible = !!record && record.ageMs < record.durationMs;
-      beam.visible = !!record && group.visible && record.ageMs < 650;
+      const age = Math.max(0, (record?.ageMs ?? 0) - renderLagMs);
+      beam.visible = group.visible && age < 650;
       if (!record || !group.visible) return;
       const x = (record.tile.x + (record.side === 'right' ? 1 : 0.5)) * this.tileSize;
       const z = (record.tile.y + (record.side === 'down' ? 1 : 0.5)) * this.tileSize;
@@ -50,11 +51,12 @@ export class QuarantineWalls {
       if (!beam.visible) return;
       this.start.set(record.source.x - x, 4, record.source.y - z);
       this.end.set(0, WALL_HEIGHT, 0);
+      this.end.lerp(this.start, 1 - MathUtils.smootherstep(age, 0, 100));
       this.direction.subVectors(this.end, this.start);
       beam.position.copy(this.start).add(this.end).multiplyScalar(0.5);
       beam.scale.set(0.22, this.direction.length(), 0.22);
       beam.quaternion.setFromUnitVectors(this.up, this.direction.normalize());
-      beam.material.opacity = 0.75 * (1 - record.ageMs / 650);
+      beam.material.opacity = 0.75 * (1 - MathUtils.smootherstep(age, 100, 650));
     });
   }
 

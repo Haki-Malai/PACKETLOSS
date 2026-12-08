@@ -185,8 +185,10 @@ describe('AssetPreviewScene', () => {
     expect(enemy.material.color.getHex()).not.toBe(baseColor);
     expect(eye.morphTargetInfluences![scaredIndex]).toBe(1);
     scene.select(entry('enemy-firewall-warning'));
-    scene.sample(1200, camera);
+    scene.sample(105, camera);
     expect(enemy.material.color.getHex()).toBe(baseColor);
+    scene.sample(80, camera);
+    expect(enemy.material.color.getHex()).not.toBe(baseColor);
     expect(eye.morphTargetInfluences![scaredIndex]).toBe(1);
     scene.select(entry('enemy-firewall-normal'));
     scene.sample(0, camera);
@@ -208,7 +210,7 @@ describe('AssetPreviewScene', () => {
     const sample = vi.spyOn(assets, 'sampleAnimation');
     scene.select(entry('player-idle'));
     scene.sample(6000, camera);
-    expect(sample).toHaveBeenLastCalledWith(6);
+    expect(sample).toHaveBeenLastCalledWith(6, true);
     scene.select(entry('player-death'));
     scene.sample(2100, camera);
     const packet = scene.scene.getObjectByName('packet')!;
@@ -351,9 +353,16 @@ describe('AssetPreviewScene', () => {
     expect(copies.every((copy) => !copy.visible)).toBe(true);
     scene.sample(4000, camera);
     expect(copies.map((copy) => copy.visible)).toEqual([true, false, false]);
+    const initialSize = copies[0].scale.x;
+    scene.sample(4080, camera);
+    const halfwaySize = copies[0].scale.x;
+    expect(halfwaySize).toBeGreaterThan(initialSize);
+    expect(halfwaySize).toBeLessThan(1);
     scene.sample(12000, camera);
     expect(copies.every((copy) => copy.visible)).toBe(true);
     expect(copies[0].getObjectByName('character-model')?.scale.x).toBe(0.8);
+    scene.sample(4080, camera);
+    expect(copies[0].scale.x).toBe(halfwaySize);
     scene.sample(0, camera);
     expect(copies.every((copy) => !copy.visible)).toBe(true);
     expect(scene.bounds.equals(bounds)).toBe(true);

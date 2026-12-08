@@ -294,6 +294,27 @@ describe('authoritative offensive weapons', () => {
     expect(frame.combat.projectiles[0].x).toBeLessThan(second.combat.projectiles[0].x);
   });
 
+  it('switches from a ground weapon to its collection on the same buffered frame', () => {
+    const { game, map } = gameFixture();
+    const sync = new MultiplayerSynchronization();
+    const before = game.snapshot();
+    before.tick = 60; before.combat.clockMs = 1000;
+    const after = structuredClone(before);
+    after.tick = 63; after.combat.clockMs = 1050;
+    after.pickups = after.pickups.filter((pickup) => pickup.id !== 100);
+    after.combat.effects.push({ id: 8, kind: 'missile', role: 'collection', ownerId: 'bob',
+      x: 88, y: 88, source: { x: 88, y: 88 }, elapsedMs: 0, durationMs: 300, radius: 0, length: 0, angle: 0 });
+    sync.acceptSnapshot(map, before, 'alice', 1, 1000);
+    sync.acceptSnapshot(map, after, 'alice', 2, 1050);
+    const delay = SYNCHRONIZATION.interpolationTicks * RACE.stepMs;
+    const ground = sync.sample(1025 + delay)!;
+    expect(ground.pickupLayout.pickups.some((pickup) => pickup.id === 100)).toBe(true);
+    expect(ground.combat.effects).toHaveLength(0);
+    const absorbed = sync.sample(1051 + delay)!;
+    expect(absorbed.pickupLayout.pickups.some((pickup) => pickup.id === 100)).toBe(false);
+    expect(absorbed.combat.effects).toContainEqual(after.combat.effects[0]);
+  });
+
   it('replays both corners from coalesced missile snapshots without diagonal interpolation or mutation', () => {
     const { game, map } = gameFixture(), sync = new MultiplayerSynchronization();
     const first = game.snapshot();

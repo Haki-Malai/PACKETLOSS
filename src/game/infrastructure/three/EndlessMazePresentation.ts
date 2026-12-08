@@ -39,15 +39,15 @@ export class EndlessMazePresentation {
     this.replace(sections[neighborSlot].index, neighborSlot);
   }
 
-  /** Sends each temporary rail to the one section that owns its upper tile. */
-  syncQuarantineWalls(records: readonly QuarantineWall[]): void {
+  /** Sends each rail and its render-clock offset to the section that owns its upper tile. */
+  syncQuarantineWalls(records: readonly QuarantineWall[], renderLagMs = 0): void {
     this.stream.getSections().forEach((section, slot) => {
       const origin = slot * ENDLESS_SECTION_HEIGHT - 1;
       const local = records.filter((record) => record.tile.y >= slot * ENDLESS_SECTION_HEIGHT
         && record.tile.y < (slot + 1) * ENDLESS_SECTION_HEIGHT)
         .map((record) => ({ ...record, tile: { ...record.tile, y: record.tile.y - origin },
           source: { ...record.source, y: record.source.y - origin * 16 } }));
-      this.scenes.get(section.index)?.syncQuarantineWalls(local);
+      this.scenes.get(section.index)?.syncQuarantineWalls(local, renderLagMs);
     });
   }
 

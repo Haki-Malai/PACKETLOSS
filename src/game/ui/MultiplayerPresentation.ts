@@ -350,6 +350,7 @@ function createThreeStage({
         let lastPickupKey = '';
         let followedPlayerId: string | null = null;
         const activeCores: Pickup[] = [];
+        let weaponPickups: PowerupPickup[] = [];
         const instance = new Matrix4();
         const powerupActors = new Map<string, PowerupActorPresentation>();
         let powerupSample: { combat: PowerupCombatState; pickups: PowerupPickup[]; timeMs: number } | null = null;
@@ -409,25 +410,21 @@ function createThreeStage({
                         setPose: (pose) => model.packet.setCastPose(pose),
                     });
                 }
-                const weaponPickups: PowerupPickup[] = race.pickups.flatMap((pickup) => {
-                    if (!isPowerupKind(pickup.kind)) return [];
-                    const cell = map.cells[pickup.cell];
-                    return [{ id: pickup.id, kind: pickup.kind, x: (cell.x + 0.5) * TILE_SIZE, y: (cell.y + 0.5) * TILE_SIZE }];
-                });
-                powerupSample = { combat: frame.combat, pickups: weaponPickups, timeMs: frame.combatTimeMs };
-                powerups?.sync(frame.combat, weaponPickups, powerupActors, frame.combatTimeMs);
-                if (powerups) {
-                    for (const { packet } of players) packet.sample(presentationTick * RACE.stepMs / 1000);
-                }
                 const acknowledgedInput = connection.race.players.find(
                     (player) => player.id === connection.playerId
                 )?.acknowledgedInput;
-                const pickupKey = `${connection.race.matchId}:${connection.race.shrinkStage}:${connection.race.refill}:${connection.race.pickups.length}`;
+                const { pickups, refill } = frame.pickupLayout;
+                const pickupKey = `${race.matchId}:${race.shrinkStage}:${refill}:${pickups.length}`;
                 if (pickupKey !== lastPickupKey) {
                     lastPickupKey = pickupKey;
                     bits.count = 0;
                     activeCores.length = 0;
-                    for (const pickup of connection.race.pickups) {
+                    weaponPickups = pickups.flatMap((pickup) => {
+                        if (!isPowerupKind(pickup.kind)) return [];
+                        const cell = map.cells[pickup.cell];
+                        return [{ id: pickup.id, kind: pickup.kind, x: (cell.x + 0.5) * TILE_SIZE, y: (cell.y + 0.5) * TILE_SIZE }];
+                    });
+                    for (const pickup of pickups) {
                         if (pickup.kind === 'core') {
                             activeCores.push(pickup);
                             continue;
@@ -448,6 +445,11 @@ function createThreeStage({
                     bits.instanceMatrix.needsUpdate = true;
                     bits.computeBoundingSphere();
                 }
+                powerupSample = { combat: frame.combat, pickups: weaponPickups, timeMs: frame.combatTimeMs };
+                powerups?.sync(frame.combat, weaponPickups, powerupActors, frame.combatTimeMs);
+                for (const { packet } of players) {
+                    if (packet.group.visible) packet.sample(presentationTick * RACE.stepMs / 1000);
+                }
                 activeCores.forEach((pickup, index) => {
                     const cell = map.cells[pickup.cell];
                     setPointTransform(
@@ -455,7 +457,7 @@ function createThreeStage({
                         'power',
                         (cell.x + 0.5) * TILE_SIZE,
                         (cell.y + 0.5) * TILE_SIZE,
-                        now / 1000
+                        frame.combatTimeMs / 1000
                     );
                     cores.setMatrixAt(index, instance);
                 });
@@ -551,9 +553,9 @@ function syncActors(
         packet.setMotion(
             movement.direction === 'right' ? 1 : movement.direction === 'left' ? -1 : 0,
             movement.direction === 'down' ? 1 : movement.direction === 'up' ? -1 : 0,
-            moving ? 1 : 0
+            moving && !actorDiscontinuity ? 1 : 0,
+            !actorDiscontinuity
         );
-        packet.sample(frame.presentationTick * RACE.stepMs / 1000);
         if (player.id === followedPlayerId) {
             cameraTarget.x = packet.group.position.x;
             cameraTarget.y = packet.group.position.z;
