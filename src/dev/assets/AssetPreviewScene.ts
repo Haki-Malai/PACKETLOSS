@@ -9,7 +9,9 @@ import {
 import type { EnemyKey } from '../../game/domain/entities/EnemyEntity';
 import { createEmptyCollisionTile } from '../../game/domain/world/CollisionGrid';
 import type { EnemyEffect, LagZone, QuarantineWall, WorldMapData } from '../../game/domain/world/WorldState';
-import { ArcadeAssets } from '../../game/infrastructure/three/ArcadeAssets';
+import { ArcadeAssets, ENEMY_WARNING_BLEND_MS } from '../../game/infrastructure/three/ArcadeAssets';
+import { MULTIPLAYER_PACKET_APPEARANCES } from '../../game/infrastructure/three/PacketAppearances';
+import { PacketLabels } from '../../game/infrastructure/three/PacketLabels';
 import { EnemyEffects } from '../../game/infrastructure/three/EnemyEffects';
 import { EnemyEatPresentation } from '../../game/infrastructure/three/EnemyEatPresentation';
 import { WALL_HEIGHT } from '../../game/infrastructure/three/MazeGeometry';
@@ -20,10 +22,11 @@ import {
   createEatEffectMesh, sampleEatEffect, setPointTransform,
 } from '../../game/infrastructure/three/PickupPresentation';
 import { addGameplayLighting, createMazeFloorMaterial } from '../../game/infrastructure/three/ScenePresentation';
-import { resolveNextBlinkToggleAt } from '../../game/shared/blinkCadence';
+import { sampleBlinkCadence } from '../../game/shared/blinkCadence';
 import { createEatEffect, samplePickupPulse, type CollectibleKind } from '../../game/shared/pickupEffects';
 import { ENEMY_EAT_DURATION_MS } from '../../game/shared/enemyEating';
 import { ASSET_CATALOG, ENEMY_IDENTITIES, type AssetPreviewEntry } from './assetCatalog';
+import type { PowerupPreviewAssets } from './PowerupPreviewAssets';
 
 export interface AssetPreviewTransform {
   rotation: number;
@@ -50,8 +53,10 @@ const MOVEMENT: Readonly<Record<string, readonly [number, number]>> = {
 export class AssetPreviewScene {
   readonly scene = new Scene();
   readonly bounds = new Box3();
-  private readonly packet: Group;
-  private readonly packetShadow: Mesh;
+  private packet: Group;
+  private packetShadow: Mesh;
+  private readonly packets = new Map<string, { packet: Group; shadow: Mesh }>();
+  private readonly labels = new Map<Group, PacketLabels>();
   private readonly enemies = new Map<EnemyKey, Group>();
   private readonly spamCopies: Group[] = [];
   private readonly enemyEffects = new EnemyEffects();
@@ -64,11 +69,12 @@ export class AssetPreviewScene {
   private effect: Mesh<BufferGeometry, MeshBasicMaterial> | undefined;
   private enemyEating: EnemyEatPresentation | undefined;
   private maze: MazeScene | undefined;
+  private powerup: Group | undefined;
   private entry = ASSET_CATALOG[0];
   private disposed = false;
 
   /** Allocates reusable preview actors and effects while leaving shared asset ownership with the caller. */
-  constructor(private readonly assets: ArcadeAssets) {
+  constructor(private readonly assets: ArcadeAssets, private readonly powerups?: PowerupPreviewAssets) {
     try {
       addGameplayLighting(this.scene);
       this.floor.name = 'preview-floor';
@@ -83,11 +89,17 @@ export class AssetPreviewScene {
       this.guide.visible = false;
       this.scene.add(this.floor, this.guide, this.enemyEffects.group, this.quarantineWalls.group);
 
-      this.packet = assets.createPacket();
-      this.packet.position.set(CENTER, 0, CENTER);
-      this.packetShadow = assets.createContactShadow(SPRITE_SIZE.packet);
-      this.packet.add(this.packetShadow);
-      this.scene.add(this.packet);
+      for (const appearance of [undefined, ...MULTIPLAYER_PACKET_APPEARANCES]) {
+        const packet = assets.createPacket(appearance);
+        packet.position.set(CENTER, 0, CENTER);
+        packet.visible = false;
+        const shadow = assets.createContactShadow(SPRITE_SIZE.packet);
+        packet.add(shadow);
+        this.scene.add(packet);
+        this.packets.set(appearance?.character ?? 'solo', { packet, shadow });
+      }
+      this.packet = this.packets.get('solo')!.packet;
+      this.packetShadow = this.packets.get('solo')!.shadow;
       for (const key of ENEMY_IDENTITIES) {
         const enemy = assets.createEnemy(key);
         enemy.name = `enemy-${key}`;
@@ -124,14 +136,41 @@ export class AssetPreviewScene {
     }
   }
 
-  /** Resets the previous sample and frames the selected asset or ability demonstration. */
+  /** Resets the previous sample, applies gallery identity/score examples, and frames the asset. */
   select(entry: AssetPreviewEntry, transform: AssetPreviewTransform = NO_TRANSFORM): void {
     if (this.disposed) return;
     if (!ASSET_CATALOG.some((candidate) => candidate.id === entry.id)) throw new Error(`Unknown preview asset: ${entry.id}`);
     this.clearSelection();
     this.entry = entry;
+    if (entry.category === 'Powerups') {
+      const preview = this.powerups?.get(entry.id);
+      if (!preview) throw new Error(`Powerup assets have not loaded: ${entry.id}`);
+      this.powerup = preview.model.scene;
+      const center = preview.bounds.getCenter(new Vector3());
+      this.powerup.position.set(CENTER - center.x, 0, CENTER - center.z);
+      this.scene.add(this.powerup);
+      this.bounds.copy(preview.bounds).translate(this.powerup.position).expandByScalar(1);
+      this.updateStage();
+      return;
+    }
+    const selectedPacket = this.packets.get(entry.appearance?.character ?? 'solo')!;
+    this.packet = selectedPacket.packet;
+    this.packetShadow = selectedPacket.shadow;
     this.setBounds(18, 18, 15);
-    if (entry.category === 'Player' || entry.id.startsWith('effect-')) {
+    if (entry.appearance && entry.score !== undefined) {
+      let labels = this.labels.get(this.packet);
+      if (!labels) {
+        labels = new PacketLabels(entry.appearance.color);
+        this.labels.set(this.packet, labels);
+        this.packet.add(labels.group);
+      }
+      labels.group.visible = true;
+      labels.setIdentity('PLAYER', entry.score);
+      this.assets.setPacketScore(this.packet, entry.score);
+      this.setBounds(32, 32, 24);
+      this.bounds.min.y = -5;
+    }
+    if (entry.category === 'Packet' || entry.id.startsWith('effect-')) {
       this.packet.visible = true;
       if (entry.id === 'player-death') this.setBounds(24, 24, 19);
       if (entry.id === 'player-eating' || entry.id.startsWith('effect-')) {
@@ -186,10 +225,15 @@ export class AssetPreviewScene {
     this.updateStage();
   }
 
+  /** Samples the selected presentation and its camera-facing identity without running gameplay. */
   sample(timeMs: number, camera: Camera): void {
     if (this.disposed) return;
     const duration = this.entry.durationMs;
     const elapsed = Math.min(duration, Math.max(0, timeMs));
+    if (this.entry.category === 'Powerups') {
+      this.powerups?.sample(this.entry.id, elapsed);
+      return;
+    }
     const id = this.entry.id;
     if (id === 'point-power') {
       const powerPoint = this.points.get('power')!;
@@ -200,9 +244,10 @@ export class AssetPreviewScene {
     let visible = true;
     if (id === 'player-death') {
       if (elapsed < PACKET_DEATH_ANIMATION.durationMs) deathProgress = elapsed / PACKET_DEATH_ANIMATION.durationMs;
-      else visible = blinkAt(elapsed - PACKET_DEATH_ANIMATION.durationMs, PACKET_DEATH_RECOVERY.durationMs, true);
+      else visible = sampleBlinkCadence(elapsed - PACKET_DEATH_ANIMATION.durationMs,
+        PACKET_DEATH_RECOVERY.durationMs, PACKET_DEATH_RECOVERY).visible;
     } else if (id === 'player-recovery') {
-      visible = blinkAt(elapsed, PACKET_DEATH_RECOVERY.durationMs, true);
+      visible = sampleBlinkCadence(elapsed, PACKET_DEATH_RECOVERY.durationMs, PACKET_DEATH_RECOVERY).visible;
     } else if (id === 'player-portal') {
       visible = elapsed >= PACKET_PORTAL_BLINK.durationMs || Math.floor(elapsed / PACKET_PORTAL_BLINK.intervalMs) % 2 === 0;
     }
@@ -220,17 +265,17 @@ export class AssetPreviewScene {
       id === 'player-power-warning', powerAmount);
     this.assets.setPacketEnemyEatProgress(this.packet,
       this.enemyEating && elapsed < ENEMY_EAT_DURATION_MS ? elapsed / ENEMY_EAT_DURATION_MS : null);
-    this.packet.visible = (this.entry.category === 'Player' || this.effect !== undefined || this.enemyEating !== undefined) && visible;
+    this.packet.visible = (this.entry.category === 'Packet' || this.effect !== undefined || this.enemyEating !== undefined) && visible;
     this.packetShadow.visible = deathProgress === null || deathProgress < 0.94;
 
     if (this.entry.category === 'Enemies') {
       const key = this.enemyKey();
-      const scared = id.endsWith('-scared') || (id.endsWith('-warning') && !blinkAt(elapsed, ENEMY_SCARED_WARNING_DURATION_MS, false));
       const scaredExpression = id.endsWith('-scared') || id.endsWith('-warning');
       const scaredAmount = id.endsWith('-scared')
         ? MathUtils.smootherstep(elapsed, 0, 240) * (1 - MathUtils.smootherstep(elapsed, duration - 320, duration))
         : scaredExpression ? 1 : 0;
-      this.assets.setEnemyAppearance(this.enemies.get(key)!, scared ? 'scared' : key, scaredExpression, scaredAmount);
+      this.assets.setEnemyAppearance(this.enemies.get(key)!, scaredExpression ? 'scared' : key, scaredExpression, scaredAmount,
+        id.endsWith('-warning') ? warningTintAt(elapsed) : undefined);
       this.sampleEnemyDemo(elapsed);
       if (id.endsWith('-returning')) {
         const enemy = this.enemies.get(key)!;
@@ -244,8 +289,9 @@ export class AssetPreviewScene {
       this.assets.setEnemyAppearance(enemy, 'scared', true, 1);
       this.assets.setEnemyReturnProgress(enemy, Math.min(1, elapsed / ENEMY_EAT_DURATION_MS), true);
     }
-    this.assets.sampleAnimation(elapsed / 1000);
+    this.assets.sampleAnimation(elapsed / 1000, true);
     this.assets.facePacket(this.packet, camera);
+    this.labels.get(this.packet)?.faceCamera(camera);
     if (this.enemyEating) {
       this.enemyEating.sample(this.enemies.get(id === 'player-enemy-eating' ? 'virus' : this.enemyKey())!,
         this.packet.getObjectByName('pickup-target')!, elapsed / ENEMY_EAT_DURATION_MS);
@@ -270,6 +316,8 @@ export class AssetPreviewScene {
 
   /** Releases preview-owned geometry and effects without disposing shared character and point assets. */
   private disposeOwnedResources(): void {
+    for (const labels of this.labels.values()) labels.dispose();
+    this.labels.clear();
     this.effect?.material.dispose();
     this.enemyEating?.dispose();
     this.maze?.dispose();
@@ -284,6 +332,8 @@ export class AssetPreviewScene {
 
   /** Restores reusable actors and hides transient effects before selecting or seeking a sample. */
   private clearSelection(): void {
+    this.powerup?.removeFromParent();
+    this.powerup = undefined;
     this.packet.visible = false;
     this.packetShadow.visible = true;
     this.packet.rotation.set(0, 0, 0);
@@ -293,6 +343,9 @@ export class AssetPreviewScene {
     this.assets.setPacketDeathProgress(this.packet, null);
     this.assets.setPacketPower(this.packet, false, false, 0);
     this.assets.setPacketEnemyEatProgress(this.packet, null);
+    this.assets.setPacketScore(this.packet, null);
+    const labels = this.labels.get(this.packet);
+    if (labels) labels.group.visible = false;
     for (const [key, enemy] of this.enemies) {
       enemy.visible = false;
       enemy.position.set(CENTER, 0, CENTER);
@@ -355,7 +408,7 @@ export class AssetPreviewScene {
       const count = Math.min(this.spamCopies.length, Math.floor(elapsed / ENEMY_CONFIG.spam.splitIntervalMs));
       const offsets = [[-TILE_SIZE, 0], [TILE_SIZE, 0], [0, TILE_SIZE]];
       this.spamCopies.forEach((copy, index) => {
-        copy.visible = index < count;
+        this.assets.setEnemyActive(copy, index < count, elapsed / 1000, (index + 1) * ENEMY_CONFIG.spam.splitIntervalMs / 1000);
         copy.position.set(CENTER + offsets[index][0], 0, CENTER + offsets[index][1]);
       });
       if (count > 0) effects.push({ kind: 'split', x: CENTER, y: CENTER, radius: TILE_SIZE,
@@ -378,10 +431,12 @@ export class AssetPreviewScene {
         ageMs: elapsed - 500, durationMs: 650 });
     }
     if (id === 'enemy-trojan-disguise') {
-      this.trojanDisguise?.sync(elapsed < 2000, elapsed >= 2000 ? Math.max(0, 2900 - elapsed) : 0,
-        elapsed < 2000 ? ENEMY_CONFIG.trojan.disguiseDurationMs - elapsed : 0);
-      if (elapsed >= 2000 && elapsed < 2900) effects.push({
-        kind: 'trojan', x: CENTER, y: CENTER, radius: TILE_SIZE * 1.5, ageMs: elapsed - 2000, durationMs: 900,
+      const revealAge = elapsed - 2000;
+      const grace = ENEMY_CONFIG.trojan.revealGraceMs;
+      this.trojanDisguise?.sync(revealAge < 0, Math.max(0, grace - revealAge),
+        ENEMY_CONFIG.trojan.disguiseDurationMs - elapsed, true);
+      if (revealAge >= 0 && revealAge < grace) effects.push({
+        kind: 'trojan', x: CENTER, y: CENTER, radius: TILE_SIZE * 1.5, ageMs: revealAge, durationMs: grace,
       });
     }
     this.maze?.syncQuarantineWalls(walls);
@@ -417,15 +472,12 @@ function patrolAt(elapsedMs: number, speed: number): { x: number; y: number } {
   return { x: CENTER - TILE_SIZE, y: CENTER + TILE_SIZE - (distance - edge * 3) };
 }
 
-function blinkAt(elapsedMs: number, durationMs: number, initial: boolean): boolean {
-  if (elapsedMs >= durationMs) return true;
-  let visible = initial;
-  let next = resolveNextBlinkToggleAt(0, durationMs, PACKET_DEATH_RECOVERY);
-  while (next > 0 && elapsedMs >= next) {
-    visible = !visible;
-    next = resolveNextBlinkToggleAt(next, durationMs, PACKET_DEATH_RECOVERY);
-  }
-  return visible;
+/** Reconstructs a scared warning's current color blend directly from the preview playhead. */
+function warningTintAt(elapsedMs: number): number {
+  const blink = sampleBlinkCadence(elapsedMs, ENEMY_SCARED_WARNING_DURATION_MS, PACKET_DEATH_RECOVERY);
+  if (!blink.previousToggleAtMs || !blink.nextToggleAtMs) return Number(blink.visible);
+  const blend = MathUtils.smootherstep(elapsedMs - blink.previousToggleAtMs, 0, ENEMY_WARNING_BLEND_MS);
+  return blink.visible ? blend : 1 - blend;
 }
 
 function buildPreviewMap(id: string, transform: AssetPreviewTransform): WorldMapData {

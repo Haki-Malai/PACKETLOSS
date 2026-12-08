@@ -1,6 +1,6 @@
 import {
   BoxGeometry, BufferGeometry, Color, EdgesGeometry, Float32BufferAttribute, Group, InstancedMesh,
-  Material, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Plane, PlaneGeometry, Vector3,
+  Material, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Plane, PlaneGeometry, Vector3,
 } from 'three';
 import type { WorldMapData, WorldTile } from '../../domain/world/WorldState';
 import type { QuarantineWall } from '../../domain/world/WorldState';
@@ -19,6 +19,50 @@ import { buildPacketSignGeometry } from './PacketSignGeometry';
 import { createMazeFloorMaterial } from './ScenePresentation';
 
 const PEN_SHEET_HEIGHT = 0.2;
+const PULSING_WALL_COLOR = '#b846ff';
+const WALL_PULSE_RADIANS_PER_MS = 0.012;
+const PERIMETER_CONTRACTION_MS = 800;
+const CONTRACTION_SEAM_COLOR = new Color('#8cf6ff');
+
+/** Inclusive tile bounds of a wall ring surrounding playable corridors. */
+interface MazePerimeterBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+/** Keeps surviving interiors static; retiring walls own their complete caps, including pixels reused by the next map. */
+function retainedWallFootprint(
+  map: WorldMapData, footprint: MazeFootprint, bounds: MazePerimeterBounds, nextMap?: WorldMapData,
+): MazeFootprint {
+  const minX = (bounds.minX + 1) * map.tileWidth + 2;
+  const maxX = bounds.maxX * map.tileWidth - 2;
+  const minY = (bounds.minY + 1) * map.tileHeight + 2;
+  const maxY = bounds.maxY * map.tileHeight - 2;
+  const next = nextMap ? buildMazeWallFootprint(nextMap) : undefined;
+  const solid = footprint.solid.map((pixel, index) => {
+    const x = index % footprint.width;
+    const y = Math.floor(index / footprint.width);
+    const retained = !next || next.solid[y * next.width + x];
+    return retained && x >= minX && x < maxX && y >= minY && y < maxY ? pixel : 0;
+  });
+  /** Samples retiring rail pixels just outside a four-pixel junction cap. */
+  const retires = (x: number, y: number): boolean => x >= 0 && x < footprint.width
+    && y >= 0 && y < footprint.height
+    && Boolean(footprint.solid[y * footprint.width + x] && !solid[y * footprint.width + x]);
+  for (let y = 0; y <= footprint.height; y += map.tileHeight) {
+    for (let x = 0; x <= footprint.width; x += map.tileWidth) {
+      // Probe outside the cap so assigning one tip cannot spread ownership to another.
+      if (![-2, -1, 0, 1].some((offset) => retires(x - 3, y + offset) || retires(x + 2, y + offset)
+        || retires(x + offset, y - 3) || retires(x + offset, y + 2))) continue;
+      for (let row = Math.max(0, y - 2); row < Math.min(footprint.height, y + 2); row += 1) {
+        solid.fill(0, row * footprint.width + Math.max(0, x - 2), row * footprint.width + Math.min(footprint.width, x + 2));
+      }
+    }
+  }
+  return { ...footprint, solid };
+}
 
 export class MazeScene {
   readonly group = new Group();
@@ -28,12 +72,16 @@ export class MazeScene {
   private readonly penFootprint: MazeFootprint | undefined;
   private readonly walls: Mesh<BufferGeometry, MeshStandardMaterial>;
   private wallEdges: InstancedMesh<BoxGeometry, MeshBasicMaterial>;
-  private quarantineEdges: InstancedMesh<BoxGeometry, MeshBasicMaterial>;
+  private pulsingEdges: InstancedMesh<BoxGeometry, MeshBasicMaterial>;
   private wallTopologyKey = '';
   private readonly clipPlanes?: [Plane, Plane];
+  private contraction?: { group: Group; retiring: Group; arriving: Group; startedAtMs: number | null };
 
-  /** Builds the authored maze from one contour pass shared by its wall mesh and outlines. */
-  constructor(world: { map: WorldMapData }, clipBounds?: { minZ: number; maxZ: number }) {
+  /** Builds joined walls and assigns the outer ring and disappearing segments to the shared warning pulse. */
+  constructor(
+    world: { map: WorldMapData; pulsingPerimeter?: MazePerimeterBounds; nextMap?: WorldMapData },
+    clipBounds?: { minZ: number; maxZ: number },
+  ) {
     this.group.name = 'maze';
     if (clipBounds) {
       this.clipPlanes = [new Plane(new Vector3(0, 0, 1), -clipBounds.minZ),
@@ -65,17 +113,18 @@ export class MazeScene {
     this.walls = new Mesh(wallGeometry, wallMaterial);
     this.walls.name = 'walls';
     this.group.add(this.walls);
-    this.wallEdges = this.createOutlineStrips(
-      buildMazeWallEdgeGeometry(this.wallFootprint, this.penFootprint, true, contours),
-      new Color('#b579a1'),
-    );
+    const edges = buildMazeWallEdgeGeometry(this.wallFootprint, this.penFootprint, true, contours);
+    const split = world.pulsingPerimeter
+      ? splitMazeWallEdgesByOwnership(edges, retainedWallFootprint(map, this.wallFootprint, world.pulsingPerimeter, world.nextMap))
+      : { authored: edges, temporary: new BufferGeometry().setAttribute('position', new Float32BufferAttribute([], 3)) };
+    if (world.pulsingPerimeter) edges.dispose();
+    this.wallEdges = this.createOutlineStrips(split.authored, new Color('#b579a1'));
     this.wallEdges.name = 'wall-edges';
-    this.quarantineEdges = this.createOutlineStrips(
-      new BufferGeometry().setAttribute('position', new Float32BufferAttribute([], 3)), new Color('#b846ff'),
-    );
-    this.quarantineEdges.name = 'quarantine-wall-edges';
-    this.quarantineEdges.material.transparent = true;
-    this.group.add(this.wallEdges, this.quarantineEdges);
+    this.pulsingEdges = this.createOutlineStrips(split.temporary, new Color(PULSING_WALL_COLOR));
+    this.pulsingEdges.name = world.pulsingPerimeter ? 'perimeter-wall-edges' : 'quarantine-wall-edges';
+    this.pulsingEdges.material.transparent = true;
+    if (world.pulsingPerimeter) this.pulsingEdges.material.color.copy(this.wallEdges.material.color);
+    this.group.add(this.wallEdges, this.pulsingEdges);
 
     if (this.penFootprint) {
       this.addPen(this.penFootprint);
@@ -84,8 +133,8 @@ export class MazeScene {
     this.addSigns(map, tiles);
   }
 
-  /** Rebuilds continuous wall contours only when passage closures change; pulse sampling is allocation-free. */
-  syncQuarantineWalls(records: readonly QuarantineWall[]): void {
+  /** Updates solid contours at closure and samples their outline pulse between simulation steps. */
+  syncQuarantineWalls(records: readonly QuarantineWall[], renderLagMs = 0): void {
     const active = records.filter((record) => record.ageMs < record.durationMs);
     const key = active.map(({ tile, side }) => `${tile.x},${tile.y},${side}`).sort().join('|');
     if (key !== this.wallTopologyKey) {
@@ -100,16 +149,126 @@ export class MazeScene {
       const split = splitMazeWallEdgesByOwnership(edges, this.wallFootprint);
       edges.dispose();
       this.wallEdges = this.replaceOutlineStrips(this.wallEdges, split.authored, new Color('#b579a1'));
-      this.quarantineEdges = this.replaceOutlineStrips(this.quarantineEdges, split.temporary, new Color('#b846ff'));
-      this.quarantineEdges.material.transparent = true;
+      this.pulsingEdges = this.replaceOutlineStrips(this.pulsingEdges, split.temporary, new Color(PULSING_WALL_COLOR));
+      this.pulsingEdges.material.transparent = true;
     }
     let youngestAge = Infinity;
     for (const record of active) youngestAge = Math.min(youngestAge, record.ageMs);
-    this.quarantineEdges.material.opacity = active.length > 0
-      ? 0.82 + 0.18 * Math.sin(youngestAge * 0.012) : 1;
+    this.syncWallPulse(active.length > 0 ? Math.max(0, youngestAge - renderLagMs) : 0, active.length === 0);
   }
 
+  /** Samples the shared Quarantine/perimeter outline pulse without changing geometry or wall bodies. */
+  syncWallPulse(ageMs: number, reducedMotion = false): void {
+    this.pulsingEdges.material.color.set(PULSING_WALL_COLOR);
+    this.pulsingEdges.material.opacity = reducedMotion
+      ? 1 : 0.82 + 0.18 * Math.sin(ageMs * WALL_PULSE_RADIANS_PER_MS);
+  }
+
+  /** Accelerates the countdown pulse from 0.5 to 2.5 Hz; null restores the normal steady wall outline. */
+  syncPerimeterWarning(elapsedMs: number | null, durationMs: number, reducedMotion = false): void {
+    if (elapsedMs === null) {
+      this.pulsingEdges.material.color.copy(this.wallEdges.material.color);
+      this.pulsingEdges.material.opacity = 1;
+      return;
+    }
+    const seconds = Math.max(0, Math.min(durationMs, elapsedMs)) / 1000;
+    // Integrating the changing frequency keeps phase continuous throughout the countdown.
+    const phase = 2 * Math.PI * (0.5 * seconds + seconds ** 2 / (durationMs / 1000));
+    this.syncWallPulse(phase / WALL_PULSE_RADIANS_PER_MS, reducedMotion);
+  }
+
+  /** Prepares a wall-only contraction during loading without changing the displayed walls; this maze owns every batch. */
+  preparePerimeterContraction(previous: MazeScene): void {
+    this.finishPerimeterContraction();
+    const current = this.wallFootprint;
+    const before = previous.wallFootprint;
+    const retained = { ...current, solid: current.solid.map((pixel, index) => pixel && before.solid[index] ? 1 : 0) };
+    const arriving = { ...current, solid: current.solid.map((pixel, index) => pixel && !before.solid[index] ? 1 : 0) };
+    const retiring = { ...before, solid: before.solid.map((pixel, index) => pixel && !current.solid[index] ? 1 : 0) };
+    const edges = buildMazeWallEdgeGeometry(current);
+    const split = splitMazeWallEdgesByOwnership(edges, retained);
+    edges.dispose();
+    const oldEdges = buildMazeWallEdgeGeometry(before);
+    const oldSplit = splitMazeWallEdgesByOwnership(oldEdges, retained);
+    oldEdges.dispose();
+    oldSplit.authored.dispose();
+    const group = new Group();
+    group.name = 'battle-arena-transition';
+    const steady = this.createContractionWalls(retained, split.authored, this.wallEdges.material.color, 'retained-walls');
+    const outgoing = this.createContractionWalls(retiring, oldSplit.temporary, new Color(PULSING_WALL_COLOR), 'retiring-walls');
+    const incoming = this.createContractionWalls(arriving, split.temporary, new Color(PULSING_WALL_COLOR), 'arriving-walls');
+    (incoming.children[1] as InstancedMesh<BoxGeometry, MeshBasicMaterial>).material.transparent = true;
+    group.add(steady, outgoing, incoming);
+    this.group.add(group);
+    group.visible = false;
+    this.contraction = { group, retiring: outgoing, arriving: incoming, startedAtMs: null };
+  }
+
+  /** Starts the prepared transition without constructing geometry or changing world coordinates. */
+  startPerimeterContraction(nowMs: number): void {
+    if (!this.contraction) return;
+    this.contraction.startedAtMs = nowMs;
+    this.contraction.group.visible = true;
+    this.walls.visible = this.wallEdges.visible = this.pulsingEdges.visible = false;
+    this.syncPerimeterContraction(nowMs);
+  }
+
+  /** Eases wall compression and rise from rest, settles a small overshoot, and blends back into the live countdown. */
+  syncPerimeterContraction(nowMs: number, reducedMotion = false): void {
+    const transition = this.contraction;
+    if (!transition) return;
+    if (reducedMotion) {
+      this.finishPerimeterContraction();
+      return;
+    }
+    if (transition.startedAtMs === null) return;
+    const elapsed = Math.max(0, nowMs - transition.startedAtMs);
+    if (elapsed >= PERIMETER_CONTRACTION_MS) {
+      this.finishPerimeterContraction();
+      return;
+    }
+    const collapse = MathUtils.smootherstep(elapsed, 0, 320);
+    transition.retiring.scale.y = 1 - collapse;
+    transition.retiring.visible = collapse < 1;
+    const rise = MathUtils.smootherstep(elapsed, 40, 760);
+    const offset = rise - 1;
+    transition.arriving.scale.y = 0.02 + 0.98 * (1 + 1.9 * offset ** 3 + 0.9 * offset ** 2);
+    const retiringEdges = transition.retiring.children[1] as InstancedMesh<BoxGeometry, MeshBasicMaterial>;
+    retiringEdges.material.color.set(PULSING_WALL_COLOR).lerp(CONTRACTION_SEAM_COLOR, collapse);
+    const arrivingEdges = transition.arriving.children[1] as InstancedMesh<BoxGeometry, MeshBasicMaterial>;
+    arrivingEdges.material.color.copy(CONTRACTION_SEAM_COLOR).lerp(this.pulsingEdges.material.color, rise);
+    arrivingEdges.material.opacity = MathUtils.lerp(1, this.pulsingEdges.material.opacity,
+      MathUtils.smootherstep(elapsed, 600, PERIMETER_CONTRACTION_MS));
+  }
+
+  /** Builds an independent transient wall batch while preserving the actual exposed edges and portal openings. */
+  private createContractionWalls(footprint: MazeFootprint, edges: BufferGeometry, color: Color, name: string): Group {
+    const group = new Group();
+    group.name = name;
+    group.add(new Mesh(this.own(buildMazeWallGeometryFromFootprint(footprint)), this.createWallMaterial('#1e0d20')),
+      this.createOutlineStrips(edges, color));
+    return group;
+  }
+
+  /** Releases transient batches on completion, replacement, reduced motion, or scene disposal. */
+  private finishPerimeterContraction(): void {
+    if (!this.contraction) return;
+    this.contraction.group.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      const mesh = object as Mesh<BufferGeometry, Material>;
+      const resources: Array<BufferGeometry | Material | InstancedMesh> = [mesh.geometry, mesh.material];
+      if (object instanceof InstancedMesh) resources.push(object);
+      resources.forEach((resource) => { this.resources.delete(resource); resource.dispose(); });
+    });
+    this.group.remove(this.contraction.group);
+    this.contraction.group.clear();
+    this.contraction = undefined;
+    this.walls.visible = this.wallEdges.visible = this.pulsingEdges.visible = true;
+  }
+
+  /** Releases permanent and in-flight wall geometry exactly once. */
   dispose(): void {
+    this.finishPerimeterContraction();
     this.resources.forEach((resource) => resource.dispose());
     this.resources.clear();
     this.group.clear();

@@ -1,5 +1,6 @@
-import { BufferGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, RingGeometry } from 'three';
+import { BufferGeometry, Group, MathUtils, Mesh, MeshBasicMaterial, PlaneGeometry, RingGeometry } from 'three';
 import type { EnemyEffect, LagZone } from '../../domain/world/WorldState';
+import { createPulseRingGeometry, samplePulseRing } from './PulseRing';
 
 interface PulseVisual {
   ring: Mesh<RingGeometry, MeshBasicMaterial>;
@@ -14,7 +15,7 @@ interface ZoneVisual {
 /** Presentation only: immutable simulation records and preview fixtures share this sampler. */
 export class EnemyEffects {
   readonly group = new Group();
-  private readonly ringGeometry = new RingGeometry(0.985, 1, 64).rotateX(-Math.PI / 2);
+  private readonly ringGeometry = createPulseRingGeometry();
   private readonly targetGeometry = new RingGeometry(0.72, 1, 4).rotateX(-Math.PI / 2);
   private readonly fillGeometry = new PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
   private readonly zoneGeometry = new RingGeometry(0.94, 1, 4, 1, Math.PI / 4)
@@ -27,8 +28,8 @@ export class EnemyEffects {
     this.group.name = 'enemy-effects';
   }
 
-  /** Reuses bounded effect slots for simulation records and seekable gallery demonstrations. */
-  sync(effects: readonly EnemyEffect[], zones: readonly LagZone[]): void {
+  /** Samples bounded ability effects at the displayed time between simulation updates. */
+  sync(effects: readonly EnemyEffect[], zones: readonly LagZone[], renderLagMs = 0): void {
     if (this.disposed) return;
     // Records are replaced as they age; reuse slots instead of keying allocation by object identity.
     while (this.pulses.length < effects.length) {
@@ -45,36 +46,35 @@ export class EnemyEffects {
     }
     this.pulses.forEach(({ ring, target }, index) => {
       const effect = effects[index];
-      const progress = effect ? Math.min(1, Math.max(0, effect.ageMs / effect.durationMs)) : 1;
+      const progress = effect ? MathUtils.clamp((effect.ageMs - renderLagMs) / effect.durationMs, 0, 1) : 1;
       ring.visible = !!effect && progress < 1;
       target.visible = ring.visible && effect?.kind === 'ping' && !!effect.target;
       if (!effect) return;
       ring.name = `${effect.kind}-pulse`;
       ring.position.set(effect.x, 0.12, effect.y);
-      const radius = effect.radius * (0.04 + progress * 0.96);
-      ring.scale.set(radius, 1, radius);
-      ring.material.color.setHex({ ping: 0x68ff72, split: 0xb87cff, quarantine: 0xb846ff, trojan: 0xff3849 }[effect.kind]);
-      ring.material.opacity = (1 - progress) * 0.8;
+      samplePulseRing(ring, progress, effect.radius,
+        { ping: 0x68ff72, split: 0xb87cff, quarantine: 0xb846ff, trojan: 0xff3849 }[effect.kind]);
       if (effect.target) {
         target.position.set(effect.target.x, 0.14, effect.target.y);
         target.scale.set(7.5, 1, 7.5);
         target.material.color.setHex(0x68ff72);
-        target.material.opacity = 1 - progress;
+        target.material.opacity = MathUtils.smootherstep(progress, 0, 0.1) * (1 - MathUtils.smoothstep(progress, 0.1, 1));
       }
     });
     this.zones.forEach(({ fill, edge }, index) => {
       const zone = zones[index];
-      const progress = zone ? Math.min(1, Math.max(0, zone.ageMs / zone.durationMs)) : 1;
-      fill.visible = edge.visible = !!zone && progress < 1;
+      const ageMs = zone ? Math.max(0, zone.ageMs - renderLagMs) : 0;
+      fill.visible = edge.visible = !!zone && ageMs < zone.durationMs;
       if (!zone) return;
-      const fade = Math.min(1, (1 - progress) * 4);
+      const fade = MathUtils.smootherstep(ageMs, 0, 120) *
+        (1 - MathUtils.smoothstep(ageMs, zone.durationMs * 0.75, zone.durationMs));
       for (const mesh of [fill, edge]) {
         mesh.position.set(zone.x, mesh === fill ? 0.075 : 0.09, zone.y);
         mesh.scale.set(zone.radius, 1, zone.radius);
         mesh.material.color.setHex(0xffe24d);
       }
       fill.material.opacity = fade * 0.12;
-      edge.material.opacity = fade * (0.5 + 0.1 * Math.sin(zone.ageMs / 180));
+      edge.material.opacity = fade * (0.5 + 0.1 * Math.sin(ageMs / 180));
     });
   }
 

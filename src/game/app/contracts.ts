@@ -4,8 +4,10 @@ import { RendererViewport } from '../infrastructure/adapters/ThreeRendererAdapte
 import { TimerSchedulerAdapter } from '../infrastructure/adapters/TimerSchedulerAdapter';
 import type { TutorialController } from '../tutorial/TutorialController';
 import type { TutorialSnapshot } from '../tutorial/TutorialLesson';
+import type { GameStateStore } from '../../state/gameState';
+import type { RunMode } from '../simulation/modes';
 
-export type RunMode = 'classic' | 'endless';
+export type { RunMode } from '../simulation/modes';
 
 export interface RunResult {
   mode?: RunMode;
@@ -40,7 +42,9 @@ export interface PacketGame {
   pause(): void;
   resume(): void;
   continueLevel(): void;
+  activatePowerup?(): boolean;
   destroy(): void;
+  getGameStateStore?(): GameStateStore | null;
 }
 
 export interface RuntimeControl {
@@ -66,6 +70,7 @@ export interface RenderCapableSystem {
 
 export interface ComposedGame {
   world: WorldState;
+  gameState: GameStateStore;
   renderer: RendererViewport;
   input: BrowserInputAdapter;
   scheduler: TimerSchedulerAdapter;
@@ -74,6 +79,7 @@ export interface ComposedGame {
   getRemainingPointCount(): number;
   getCollectedPointCount?(): number;
   resetLevel(): number;
+  activatePowerup?(): boolean;
   tutorial?: TutorialController;
   destroy: () => void;
 }

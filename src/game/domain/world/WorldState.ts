@@ -4,7 +4,9 @@ import { MovementProgress } from '../valueObjects/MovementProgress';
 import { TilePosition } from '../valueObjects/TilePosition';
 import { CollisionGrid, CollisionTile } from './CollisionGrid';
 import type { WallConnection } from './MazeFootprint';
-import type { RunMode } from '../../app/contracts';
+import type { RunMode } from '../../simulation/modes';
+import { getDefaultGameStateStore, type GameStateStore } from '../../../state/gameState';
+import type { PowerupCombatState, PowerupPickup } from '../../shared/offensivePowerups';
 
 export interface WorldProperty {
   name: string;
@@ -124,7 +126,10 @@ export interface MovableEntity {
 }
 
 export class WorldState {
+  readonly gameState: GameStateStore;
   runMode: RunMode = 'classic';
+  powerupCombat: PowerupCombatState = { clockMs: 0, nextId: 1, casts: [], projectiles: [], effects: [] };
+  powerupPickups: PowerupPickup[] = [];
   powerRemainingMs = 0;
   readonly map: WorldMapData;
   readonly tileSize: number;
@@ -169,7 +174,9 @@ export class WorldState {
     packet: PacketEntity;
     enemies: EnemyEntity[];
     enemyJailBounds: EnemyJailBounds;
+    gameState?: GameStateStore;
   }) {
+    this.gameState = params.gameState ?? getDefaultGameStateStore();
     this.map = params.map;
     this.tileSize = params.tileSize;
     this.collisionGrid = params.collisionGrid;

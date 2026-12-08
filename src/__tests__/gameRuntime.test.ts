@@ -13,7 +13,7 @@ import { CollectibleSystem } from '../game/systems/CollectibleSystem';
 import { EnemyMovementSystem } from '../game/systems/EnemyMovementSystem';
 import { EnemyPacketCollisionSystem } from '../game/systems/EnemyPacketCollisionSystem';
 import { TutorialController } from '../game/tutorial/TutorialController';
-import { addScore, getGameState, resetGameState } from '../state/gameState';
+import { addScore, getDefaultGameStateStore, getGameState, resetGameState } from '../state/gameState';
 import { createCollisionTile, createMapFixture } from './fixtures/pointLayoutFixtures';
 
 type EventCallback = (_event?: Event) => void;
@@ -47,6 +47,7 @@ function createComposedGame() {
 
   const composed: ComposedGame = {
     world: world as never,
+    gameState: getDefaultGameStateStore(),
     renderer: {} as never,
     input: input as never,
     scheduler: scheduler as never,
@@ -192,6 +193,28 @@ describe('GameRuntime', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('keeps the touch weapon action behind startup, pause, death, terminal outcome, and disposal guards', async () => {
+    const { composed, world } = createFinishingGame('pellet');
+    const activatePowerup = vi.fn(() => true);
+    composed.activatePowerup = activatePowerup;
+    const root = { compose: vi.fn().mockResolvedValue(composed) } as unknown as GameCompositionRoot;
+    const runtime = new GameRuntime(root);
+    expect(runtime.activatePowerup()).toBe(false);
+    await runtime.start();
+    expect(runtime.activatePowerup()).toBe(true);
+    runtime.pause();
+    expect(runtime.activatePowerup()).toBe(false);
+    runtime.resume();
+    world.packet.deathAnimationRemainingMs = 100;
+    expect(runtime.activatePowerup()).toBe(false);
+    world.packet.deathAnimationRemainingMs = 0;
+    world.outcome = 'cleared';
+    expect(runtime.activatePowerup()).toBe(false);
+    runtime.destroy();
+    expect(runtime.activatePowerup()).toBe(false);
+    expect(activatePowerup).toHaveBeenCalledOnce();
   });
 
   it('starts composed systems and drives update/render during animation frames', async () => {

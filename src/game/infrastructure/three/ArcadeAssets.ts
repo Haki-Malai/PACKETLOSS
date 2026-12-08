@@ -1,7 +1,6 @@
 import {
   AnimationMixer,
   BufferGeometry,
-  BufferGeometryLoader,
   Camera,
   Color,
   DataTexture,
@@ -19,11 +18,11 @@ import {
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { ENEMY_KEYS, type EnemyKey } from '../../domain/entities/EnemyEntity';
 import { SCORE_BONUS_TIERS, type ScoreBonusKind } from '../../domain/valueObjects/ScoreBonus';
-import { HologramPacket } from './HologramPacket';
+import { HologramPacket, type PacketAppearance } from './HologramPacket';
+import { createPointGeometry, createPointMaterial } from './PickupPresentation';
 import { ReturnEnemyPresentation } from './ReturnEnemyPresentation';
 import { StateTransition } from './StateTransition';
-import pointStarGeometry from './point-star.json';
-import powerStarGeometry from './power-star.json';
+import { PowerupAssets, type PowerupPose } from './PowerupAssets';
 
 type EnemyAppearance = EnemyKey | 'scared';
 type CharacterModel = Pick<GLTF, 'scene' | 'animations'>;
@@ -46,8 +45,11 @@ interface CharacterInstance {
   scared: boolean;
   scaredTint: boolean;
   fearAmount?: number;
+  tintAmount?: number;
+  activatedAt: number | null;
   baseColor: Color;
   fear: StateTransition;
+  warningTint: StateTransition;
   restoration: StateTransition;
 }
 
@@ -62,20 +64,14 @@ const ENEMY_COLORS: Record<EnemyAppearance, number> = {
   scared: 0x999999,
 };
 const SCARED_COLOR = new Color(ENEMY_COLORS.scared);
+export const ENEMY_WARNING_BLEND_MS = 40;
 
 /** Shared, simulation-driven models. Every model's root sits on the maze ground. */
 export class ArcadeAssets {
-  readonly pelletGeometry = new BufferGeometryLoader().parse(pointStarGeometry);
-  readonly powerPelletGeometry = new BufferGeometryLoader().parse(powerStarGeometry);
-  readonly pelletMaterial = new MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.9,
-  });
-  readonly powerPelletMaterial = new MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.45,
-    metalness: 0.2,
-  });
+  readonly pelletGeometry = createPointGeometry('base');
+  readonly powerPelletGeometry = createPointGeometry('power');
+  readonly pelletMaterial = createPointMaterial('base');
+  readonly powerPelletMaterial = createPointMaterial('power');
 
   private readonly shadowGeometry = new PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private readonly shadowTexture = createShadowTexture();
@@ -95,7 +91,8 @@ export class ArcadeAssets {
   private readonly packets = new Map<Group, HologramPacket>();
   private disposed = false;
 
-  constructor(private readonly models: CharacterModels, private readonly bonusModels?: ScoreBonusModels) {
+  /** Takes ownership of character, multiplier, and optional offensive powerup templates. */
+  constructor(private readonly models: CharacterModels, private readonly bonusModels?: ScoreBonusModels, readonly powerups?: PowerupAssets) {
     for (const model of Object.values(models)) collectResources(model.scene, this.resources);
     if (bonusModels) for (const model of Object.values(bonusModels)) collectResources(model.scene, this.resources);
   }
@@ -120,9 +117,10 @@ export class ArcadeAssets {
         throw new Error(`Unable to load model ${folder}/${key}.glb: ${message}`);
       }
     };
-    const [results, bonusResults] = await Promise.all([
+    const [results, bonusResults, powerupResult] = await Promise.all([
       Promise.allSettled(ENEMY_KEYS.map((key) => loadModel('enemies', key))),
       Promise.allSettled(SCORE_BONUS_TIERS.map(({ kind }) => loadModel('multipliers', kind))),
+      Promise.allSettled([PowerupAssets.load(signal)]).then(([result]) => result),
     ]);
     const models = new Map<keyof CharacterModels, CharacterModel>();
     for (const result of results) {
@@ -132,11 +130,12 @@ export class ArcadeAssets {
     for (const result of bonusResults) {
       if (result.status === 'fulfilled') bonusModels.set(result.value.key as ScoreBonusKind, result.value.model);
     }
-    const failed = [...results, ...bonusResults].find((result) => result.status === 'rejected');
+    const failed = [...results, ...bonusResults, powerupResult].find((result) => result.status === 'rejected');
     if (failed || signal?.aborted) {
       const resources: Resources = { geometries: new Set(), materials: new Set(), textures: new Set() };
       for (const model of [...models.values(), ...bonusModels.values()]) collectResources(model.scene, resources);
       disposeResources(resources);
+      if (powerupResult.status === 'fulfilled') powerupResult.value.dispose();
       signal?.throwIfAborted();
       throw failed?.reason;
     }
@@ -147,7 +146,7 @@ export class ArcadeAssets {
     }, {
       bug: bonusModels.get('bug')!, key: bonusModels.get('key')!, cloud: bonusModels.get('cloud')!,
       wifi: bonusModels.get('wifi')!, chip: bonusModels.get('chip')!,
-    });
+    }, powerupResult.status === 'fulfilled' ? powerupResult.value : undefined);
   }
 
   /** Clones one pickup while retaining geometry and materials in this asset owner's lifetime. */
@@ -155,10 +154,16 @@ export class ArcadeAssets {
     return this.bonusModels?.[kind].scene.clone(true) ?? null;
   }
 
-  createPacket(): Group {
-    const packet = new HologramPacket();
+  /** Creates a solo or cosmetic Packet variant owned and disposed by this asset collection. */
+  createPacket(appearance?: PacketAppearance): Group {
+    const packet = new HologramPacket(appearance);
     this.packets.set(packet.group, packet);
     return packet.group;
+  }
+
+  /** Applies cosmetic score tiers, or restores original solo visuals when the score is null. */
+  setPacketScore(group: Group, score: number | null): void {
+    this.packets.get(group)?.setScore(score);
   }
 
   setPacketFrame(group: Group, frame: number): void {
@@ -181,6 +186,11 @@ export class ArcadeAssets {
     this.packets.get(group)?.setMotion(x, y, amount);
   }
 
+  /** Retargets the authored powerup pose to an existing procedural Packet instance. */
+  setPacketCastPose(group: Group, pose: PowerupPose | null): void {
+    this.packets.get(group)?.setCastPose(pose);
+  }
+
   facePacket(group: Group, camera: Camera): void {
     this.packets.get(group)?.faceCamera(camera);
   }
@@ -192,13 +202,30 @@ export class ArcadeAssets {
     return group;
   }
 
-  setEnemyAppearance(group: Group, key: EnemyAppearance, scared = key === 'scared', amount?: number): void {
+  /** Sets the edible expression and warning color. Previews can supply absolute weights for direct seeking. */
+  setEnemyAppearance(group: Group, key: EnemyAppearance, scared = key === 'scared', amount?: number, tintAmount?: number): void {
     const character = this.characters.get(group);
     if (!character) return;
     character.scared = scared;
     character.fearAmount = amount;
-    // Warning flashes retain their crisp cadence without restarting the eye transition.
     if (scared) character.scaredTint = key === 'scared';
+    character.tintAmount = tintAmount ?? (amount === undefined ? undefined : Number(character.scaredTint));
+  }
+
+  /**
+   * Reveals pooled enemies at their occupied tile, including their grounded shadows.
+   * @param activatedAt - Known spawn time in seconds for a seekable preview.
+   */
+  setEnemyActive(group: Group, active: boolean, timeSeconds: number, activatedAt?: number): void {
+    const character = this.characters.get(group);
+    if (!character) return;
+    if (active && !group.visible) character.activatedAt = timeSeconds;
+    group.visible = active;
+    const start = activatedAt ?? character.activatedAt;
+    if (active && start !== null) {
+      // The starting silhouette stays readable as soon as the enemy can collide.
+      group.scale.setScalar(MathUtils.lerp(0.65, 1, MathUtils.smootherstep(timeSeconds - start, 0, 0.16)));
+    }
   }
 
   setEnemyReturnProgress(group: Group, progress: number | null, immediate = false): void {
@@ -208,15 +235,16 @@ export class ArcadeAssets {
     if (immediate) character.restoration.reset(character.returnProgress ?? 0);
   }
 
-  sampleAnimation(timeSeconds: number): void {
+  /** Samples gameplay on its presentation clock or resolves an Asset Lab pose directly when seeking. */
+  sampleAnimation(timeSeconds: number, direct = false): void {
     if (this.disposed) return;
-    for (const packet of this.packets.values()) packet.sample(timeSeconds);
+    for (const packet of this.packets.values()) packet.sample(timeSeconds, direct);
     for (const character of this.characters.values()) {
       character.mixer.setTime(timeSeconds);
       // The edible expression wins over idle weight tracks, including when seeking backward.
       const fear = character.fear.sample(character.scared ? 1 : 0, timeSeconds, character.fearAmount);
       this.applyExpression(character, fear);
-      const tint = character.scaredTint ? fear : 0;
+      const tint = fear * character.warningTint.sample(Number(character.scaredTint), timeSeconds, character.tintAmount);
       for (const { material, accent } of character.colors) {
         material.color.copy(character.baseColor).lerp(SCARED_COLOR, tint);
         if (accent) material.emissive.copy(material.color);
@@ -239,6 +267,7 @@ export class ArcadeAssets {
     return shadow;
   }
 
+  /** Releases Packet instances, animation bindings, and all owned template libraries once. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -249,9 +278,11 @@ export class ArcadeAssets {
     this.characters.clear();
     for (const packet of this.packets.values()) packet.dispose();
     this.packets.clear();
+    this.powerups?.dispose();
     disposeResources(this.resources);
   }
 
+  /** Creates an independently blendable actor sharing the source geometry and authored idle tracks. */
   private createCharacter(key: keyof CharacterModels): Group {
     const source = this.models[key];
     const scene = source.scene.clone(true);
@@ -267,9 +298,11 @@ export class ArcadeAssets {
     collectResources(returning.group, this.resources);
     const character: CharacterInstance = {
       mixer: new AnimationMixer(scene), collapse, returning, returnProgress: null,
-      colors: [], expressions: [], scared: false, scaredTint: true,
+      colors: [], expressions: [], scared: false, scaredTint: true, activatedAt: null,
       baseColor: new Color(ENEMY_COLORS[key]), fear: new StateTransition(0.24), restoration: new StateTransition(0.28),
+      warningTint: new StateTransition(ENEMY_WARNING_BLEND_MS / 1000),
     };
+    character.warningTint.reset(1);
     scene.traverse((object) => {
       if (!(object instanceof Mesh)) return;
       const mesh = object as Mesh<BufferGeometry, Material | Material[]>;

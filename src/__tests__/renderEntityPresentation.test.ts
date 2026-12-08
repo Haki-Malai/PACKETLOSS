@@ -88,7 +88,7 @@ describe('RenderSystem entity presentation', () => {
     const { world, packetModel, renderSystem, collectibles, scene } = createEntityHarness(pointType);
     const packetBody = packetModel.getObjectByName('hologram-body')!;
     const hologram = packetModel.getObjectByName('hologram-model')!;
-    const eye = packetModel.getObjectByName('eye-left')!;
+    const eye = packetModel.getObjectByName('eye-left') as Mesh;
     const rim = packetModel.getObjectByName('rim-horizontal-1-1') as Mesh<BufferGeometry, MeshBasicMaterial>;
     renderSystem.render();
     const idleScale = packetBody.scale.clone();
@@ -98,7 +98,9 @@ describe('RenderSystem entity presentation', () => {
     collectibles.update(0);
     renderSystem.render();
     const star = scene.getObjectByName('pellet-effect') as Mesh<BufferGeometry, MeshBasicMaterial>;
-    expect(star.geometry).toBe((scene.getObjectByName(`pellets-${kind}`) as Mesh).geometry);
+    const sourceStar = scene.getObjectByName(`pellets-${kind}`) as Mesh<BufferGeometry, MeshStandardMaterial>;
+    expect(star.geometry).toBe(sourceStar.geometry);
+    expect(star.material.color.equals(sourceStar.material.color)).toBe(true);
     expect(star.scale.x).toBe(radius);
     expect(star.position.x).toBe(8);
     const startColor = star.material.color.clone();
@@ -112,7 +114,8 @@ describe('RenderSystem entity presentation', () => {
     expect(star.position.x).toBeLessThan(12);
     expect(star.scale.x).toBeLessThan(radius);
     expect(star.rotation.y).not.toBe(0);
-    expect(star.material.color.r).toBeLessThan(startColor.r);
+    if (kind === 'power') expect(star.material.color.r).toBeLessThan(startColor.r);
+    else expect(star.material.color.equals(startColor)).toBe(true);
     expect(star.material.color.b).toBeGreaterThan(star.material.color.r);
 
     world.isMoving = false;
@@ -132,8 +135,8 @@ describe('RenderSystem entity presentation', () => {
     expect(rim.material.opacity).toBeGreaterThan(idleRimOpacity);
     expect(packetBody.scale.equals(idleScale)).toBe(true);
     expect(hologram.position.y).toBe(idleHeight);
-    if (kind === 'base') expect(eye.scale.equals(idleEyeScale)).toBe(true);
-    else expect(packetModel.getObjectByName('hunter-rig')?.visible).toBe(false);
+    expect(eye.scale.equals(idleEyeScale)).toBe(true);
+    if (kind === 'power') expect(eye.morphTargetInfluences![0]).toBe(0);
     collectibles.update(60);
     renderSystem.render();
     expect(scene.getObjectByName('pellet-effect')).toBeUndefined();
@@ -148,7 +151,7 @@ describe('RenderSystem entity presentation', () => {
     const { renderSystem, scene } = createRenderHarness({ world });
     const packet = scene.getObjectByName('packet')!;
     const enemy = scene.getObjectByName('enemy-virus')!;
-    const hunter = packet.getObjectByName('hunter-rig')!;
+    const eye = packet.getObjectByName('eye-left') as Mesh;
     const collapse = enemy.getObjectByName('enemy-collapse')!;
     const bug = enemy.getObjectByName('return-bug')!;
     const collision = new EnemyPacketCollisionSystem(world, movement);
@@ -156,40 +159,43 @@ describe('RenderSystem entity presentation', () => {
     animation.start();
     setActiveEnemiesScaredWindow(world, 1000);
     renderSystem.render();
-    expect(hunter.visible).toBe(false);
+    expect(eye.morphTargetInfluences![0]).toBe(0);
     renderSystem.capturePreviousState();
     renderSystem.update(160);
     renderSystem.render();
-    expect(hunter.visible).toBe(true);
-    expect(hunter.scale.y).toBeGreaterThan(0);
-    expect(hunter.scale.y).toBeLessThan(1);
-    const pausedScale = hunter.scale.clone();
+    expect(eye.morphTargetInfluences![0]).toBeGreaterThan(0);
+    expect(eye.morphTargetInfluences![0]).toBeLessThan(1);
+    const pausedMorph = eye.morphTargetInfluences![0];
     world.isMoving = false;
     renderSystem.update(1000);
     renderSystem.render();
-    expect(hunter.scale.equals(pausedScale)).toBe(true);
+    expect(eye.morphTargetInfluences![0]).toBe(pausedMorph);
     world.isMoving = true;
     renderSystem.capturePreviousState();
     renderSystem.update(160);
     renderSystem.render();
-    expect(hunter.scale.y).toBe(1);
+    expect(eye.morphTargetInfluences![0]).toBe(1);
     animation.update(1000);
     renderSystem.render();
-    expect(hunter.visible).toBe(true);
+    expect(eye.morphTargetInfluences![0]).toBe(1);
     renderSystem.capturePreviousState();
     renderSystem.update(330);
     renderSystem.render();
-    expect(hunter.visible).toBe(false);
+    expect(eye.morphTargetInfluences![0]).toBe(0);
 
     setActiveEnemiesScaredWindow(world, 5000);
     collision.update();
     renderSystem.render();
-    expect(hunter.visible).toBe(false);
+    expect(eye.morphTargetInfluences![0]).toBe(0);
     renderSystem.capturePreviousState();
     enemyMovement.update(210);
     collision.update(210);
     renderSystem.update(210);
+    renderSystem.render(0.5);
+    const intermediateShellScale = collapse.scale.x;
     renderSystem.render();
+    expect(intermediateShellScale).toBeLessThan(1);
+    expect(intermediateShellScale).toBeGreaterThan(collapse.scale.x);
     const pixels = scene.getObjectByName('enemy-eat-pixels')!;
     expect(pixels.visible).toBe(true);
     const positions = pixels.children.map((pixel) => pixel.position.clone());
@@ -204,7 +210,7 @@ describe('RenderSystem entity presentation', () => {
     collision.update(ENEMY_EAT_DURATION_MS - 210);
     renderSystem.update(210);
     renderSystem.render();
-    expect(hunter.visible).toBe(true);
+    expect(eye.morphTargetInfluences![0]).toBeGreaterThan(0);
     expect(collapse.visible).toBe(false);
     expect(bug.visible).toBe(true);
     expect(scene.getObjectByName('enemy-eat-pixels')).toBeUndefined();
@@ -218,7 +224,7 @@ describe('RenderSystem entity presentation', () => {
     renderSystem.capturePreviousState();
     renderSystem.update(330);
     renderSystem.render();
-    expect(hunter.visible).toBe(false);
+    expect(eye.morphTargetInfluences![0]).toBe(0);
     renderSystem.destroy();
   });
 
@@ -348,6 +354,16 @@ describe('RenderSystem entity presentation', () => {
     expect(eye.morphTargetInfluences![scaredIndex]).toBe(1);
 
     world.enemyScaredWarnings.set(enemy, { elapsedMs: 700, nextToggleAtMs: 760, showBaseColor: true });
+    const warningStart = body(enemyModel).material.color.clone();
+    renderSystem.render();
+    expect(body(enemyModel).material.color.equals(warningStart)).toBe(true);
+    renderSystem.capturePreviousState();
+    renderSystem.update(20);
+    renderSystem.render();
+    expect(body(enemyModel).material.color.equals(warningStart)).toBe(false);
+    expect(body(enemyModel).material.color.getHex()).not.toBe(baseColor);
+    renderSystem.capturePreviousState();
+    renderSystem.update(21);
     renderSystem.render();
     expect(body(enemyModel).material.color.getHex()).toBe(baseColor);
     expect(enemy.state.scared).toBe(true);

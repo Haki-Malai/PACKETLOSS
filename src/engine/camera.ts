@@ -5,6 +5,10 @@ export interface CameraFollowTarget {
   y: number;
 }
 
+export interface CameraOptions {
+  readonly clampToBounds?: boolean;
+}
+
 export class Camera2D {
   x = 0;
   y = 0;
@@ -17,10 +21,18 @@ export class Camera2D {
   private viewportHeight = 1;
   private worldWidth = 1;
   private worldHeight = 1;
+  private worldMinX = 0;
+  private worldMinY = 0;
 
   private followTarget?: CameraFollowTarget;
   private followLerpX = 1;
   private followLerpY = 1;
+  private readonly boundsClamping: boolean;
+
+  /** Keeps normal bounded tracking unless the caller explicitly permits following into empty space. */
+  constructor({ clampToBounds = true }: CameraOptions = {}) {
+    this.boundsClamping = clampToBounds;
+  }
 
   setViewport(width: number, height: number): void {
     this.viewportWidth = Math.max(1, width);
@@ -29,9 +41,12 @@ export class Camera2D {
     this.syncPreviousPosition();
   }
 
-  setBounds(width: number, height: number): void {
+  /** Sets the world rectangle, applied to tracking only when bounds clamping is enabled. */
+  setBounds(width: number, height: number, minX = 0, minY = 0): void {
     this.worldWidth = Math.max(1, width);
     this.worldHeight = Math.max(1, height);
+    this.worldMinX = minX;
+    this.worldMinY = minY;
     this.clampToBounds();
     this.syncPreviousPosition();
   }
@@ -120,13 +135,19 @@ export class Camera2D {
     };
   }
 
+  /** Applies the configured bounds policy without changing unrestricted follow positions. */
   private clampToBounds(): void {
+    if (!this.boundsClamping) return;
     const viewportWorldWidth = this.viewportWidth / this.zoom;
     const viewportWorldHeight = this.viewportHeight / this.zoom;
-    const minX = viewportWorldWidth >= this.worldWidth ? (this.worldWidth - viewportWorldWidth) / 2 : 0;
-    const maxX = viewportWorldWidth >= this.worldWidth ? minX : this.worldWidth - viewportWorldWidth;
-    const minY = viewportWorldHeight >= this.worldHeight ? (this.worldHeight - viewportWorldHeight) / 2 : 0;
-    const maxY = viewportWorldHeight >= this.worldHeight ? minY : this.worldHeight - viewportWorldHeight;
+    const minX = this.worldMinX + (viewportWorldWidth >= this.worldWidth
+      ? (this.worldWidth - viewportWorldWidth) / 2 : 0);
+    const maxX = viewportWorldWidth >= this.worldWidth
+      ? minX : this.worldMinX + this.worldWidth - viewportWorldWidth;
+    const minY = this.worldMinY + (viewportWorldHeight >= this.worldHeight
+      ? (this.worldHeight - viewportWorldHeight) / 2 : 0);
+    const maxY = viewportWorldHeight >= this.worldHeight
+      ? minY : this.worldMinY + this.worldHeight - viewportWorldHeight;
 
     this.x = clamp(this.x, minX, maxX);
     this.y = clamp(this.y, minY, maxY);

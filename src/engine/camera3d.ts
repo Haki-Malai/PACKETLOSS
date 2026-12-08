@@ -1,5 +1,5 @@
 import { OrthographicCamera, Plane, Raycaster, Vector2, Vector3 } from 'three';
-import { Camera2D, CameraFollowTarget } from './camera';
+import { Camera2D, type CameraFollowTarget, type CameraOptions } from './camera';
 import { clamp } from './math';
 
 const TILT = (20 * Math.PI) / 180;
@@ -11,7 +11,8 @@ const SIDE_LEAN_COS = Math.cos(SIDE_LEAN);
 export class Camera3D {
   readonly camera = new OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.1, 4000);
 
-  private readonly tracker = new Camera2D();
+  private readonly tracker: Camera2D;
+  private readonly boundsClamping: boolean;
   private readonly raycaster = new Raycaster();
   private readonly pointer = new Vector2();
   private readonly ground = new Plane(new Vector3(0, 1, 0), 0);
@@ -20,12 +21,23 @@ export class Camera3D {
   private viewportHeight = 1;
   private worldWidth = 1;
   private worldHeight = 1;
+  private worldMinX = 0;
+  private worldMinY = 0;
   private distance = 1000;
 
-  setBounds(width: number, height: number): void {
+  /** Applies the same bounds policy to tracking and pixel-aligned presentation. */
+  constructor({ clampToBounds = true }: CameraOptions = {}) {
+    this.boundsClamping = clampToBounds;
+    this.tracker = new Camera2D({ clampToBounds });
+  }
+
+  /** Sets the projected world rectangle, including an optional origin for retained subregions. */
+  setBounds(width: number, height: number, minX = 0, minY = 0): void {
     this.worldWidth = Math.max(1, width);
     this.worldHeight = Math.max(1, height);
-    this.tracker.setBounds(width, height);
+    this.worldMinX = minX;
+    this.worldMinY = minY;
+    this.tracker.setBounds(width, height, minX, minY);
     this.distance = Math.max(1000, Math.hypot(width, height) * 2);
     this.camera.far = this.distance * 4;
     this.updateProjection();
@@ -88,8 +100,12 @@ export class Camera3D {
     // Match the renderer's integer drawing-buffer dimensions, including fractional DPR.
     const pixelsPerX = Math.max(1, Math.floor(this.viewportWidth * pixelRatio)) / groundWidth;
     const pixelsPerZ = Math.max(1, Math.floor(this.viewportHeight * pixelRatio)) / groundHeight;
-    const focusX = this.alignToPixel(position.x, pixelsPerX, this.worldWidth, groundWidth) + groundWidth / 2;
-    const focusZ = this.alignToPixel(position.y, pixelsPerZ, this.worldHeight, groundHeight) + groundHeight / 2;
+    const focusX = this.alignToPixel(
+      position.x, pixelsPerX, this.worldWidth, groundWidth, this.worldMinX,
+    ) + groundWidth / 2;
+    const focusZ = this.alignToPixel(
+      position.y, pixelsPerZ, this.worldHeight, groundHeight, this.worldMinY,
+    ) + groundHeight / 2;
 
     this.camera.up.set(0, 0, -1);
     this.camera.position.set(
@@ -101,12 +117,21 @@ export class Camera3D {
     this.camera.updateMatrixWorld();
   }
 
-  private alignToPixel(value: number, pixelsPerUnit: number, worldSize: number, visibleSize: number): number {
-    const min = visibleSize >= worldSize ? (worldSize - visibleSize) / 2 : 0;
-    const max = Math.max(min, worldSize - visibleSize);
+  /** Aligns the view to drawing-buffer pixels, retaining boundary stops only for bounded cameras. */
+  private alignToPixel(
+    value: number,
+    pixelsPerUnit: number,
+    worldSize: number,
+    visibleSize: number,
+    origin: number,
+  ): number {
+    const aligned = Math.round(value * pixelsPerUnit) / pixelsPerUnit;
+    if (!this.boundsClamping) return aligned;
+    const min = origin + (visibleSize >= worldSize ? (worldSize - visibleSize) / 2 : 0);
+    const max = Math.max(min, origin + worldSize - visibleSize);
     // Preserve exact boundary stops and small-world centering.
     if (value <= min || value >= max) return clamp(value, min, max);
-    return clamp(Math.round(value * pixelsPerUnit) / pixelsPerUnit, min, max);
+    return clamp(aligned, min, max);
   }
 
   screenToWorld(screenX: number, screenY: number): { x: number; y: number } {

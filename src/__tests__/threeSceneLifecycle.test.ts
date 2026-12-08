@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Camera3D } from '../engine/camera3d';
 import { EnemyEntity } from '../game/domain/entities/EnemyEntity';
 import { PacketEntity } from '../game/domain/entities/PacketEntity';
+import { MovementRules } from '../game/domain/services/MovementRules';
 import { CollisionGrid, createEmptyCollisionTile } from '../game/domain/world/CollisionGrid';
 import { WorldState, type WorldMapData } from '../game/domain/world/WorldState';
 import { CollectibleSystem } from '../game/systems/CollectibleSystem';
@@ -82,10 +83,10 @@ function createSceneHarness(withBonuses = false) {
   const renderer = { pixelRatio: 1, render: vi.fn(), dispose: vi.fn() };
   const collectibles = new CollectibleSystem(world);
   const assets = createCharacterAssets();
-  const bonuses = withBonuses
+  const bonuses: ScoreBonusSystem | undefined = withBonuses
     ? new ScoreBonusSystem(world, collectibles, [
         { x: 1, y: 0 }, { x: 3, y: 0 }, { x: 0, y: 2 }, { x: 2, y: 2 }, { x: 3, y: 2 },
-      ])
+      ], (pickup) => system.absorbScoreBonus(pickup))
     : undefined;
   if (bonuses) vi.spyOn(assets, 'createScoreBonus').mockImplementation(() => new Group());
   const system = new RenderSystem(world, renderer, camera, collectibles, assets, undefined, bonuses);
@@ -113,24 +114,89 @@ function sceneResources(scene: Object3D): Set<DisposableResource> {
 }
 
 describe('Three.js scene lifecycle', () => {
-  it('shows all five preset bonus models and hides only the collected kind', () => {
+  it('absorbs the awarded icon from its displayed pose and freezes its arrival with the gameplay clock', () => {
     const { world, system, bonuses } = createSceneHarness(true);
     const first = system.scene.getObjectByName('score-bonus-bug')!;
     const second = system.scene.getObjectByName('score-bonus-key')!;
+    system.capturePreviousState();
+    system.update(450);
     system.render();
     expect(first.visible).toBe(true);
     expect(second.visible).toBe(true);
     expect(['cloud', 'wifi', 'chip'].every((kind) =>
       system.scene.getObjectByName(`score-bonus-${kind}`)?.visible)).toBe(true);
     expect([first.position.x, second.position.x]).toEqual([24, 56]);
+    first.updateMatrix();
+    const initialPose = first.matrix.clone();
+    const startScale = first.scale.x;
 
     world.packet.x = 24;
     world.packet.y = 8;
     bonuses!.update(0);
     system.render();
+    first.updateMatrix();
+    expect(world.scoreBonusMultiplier).toBe(1.5);
+    expect(first.visible).toBe(true);
+    expect(first.matrix.equals(initialPose)).toBe(true);
+    system.capturePreviousState();
+    system.update(90);
+    system.render(0.5);
+    const partialScale = first.scale.x;
+    expect(partialScale).toBeLessThan(startScale);
+    system.render(1);
+    expect(first.scale.x).toBeLessThan(partialScale);
+    expect(first.position.y).toBeGreaterThan(initialPose.elements[13]);
+    const halfScale = first.scale.x;
+    world.isMoving = false;
+    system.update(900);
+    system.render();
+    expect(first.scale.x).toBe(halfScale);
+    world.isMoving = true;
+    system.capturePreviousState();
+    system.update(100);
+    system.render();
     expect(first.visible).toBe(false);
     expect(second.visible).toBe(true);
     expect(second.position.x).toBe(56);
+    system.destroy();
+  });
+
+  it.each(['teleport', 'death', 'clear'] as const)('cancels a multiplier handoff on %s', (event) => {
+    const { world, system, bonuses } = createSceneHarness(true);
+    system.render();
+    world.packet.x = 24;
+    world.packet.y = 8;
+    bonuses!.update(0);
+    system.render();
+    const icon = system.scene.getObjectByName('score-bonus-bug')!;
+    expect(icon.visible).toBe(true);
+    if (event === 'teleport') new MovementRules(world.tileSize).setEntityTile(world.packet, { x: 3, y: 1 });
+    if (event === 'death') world.packet.deathAnimationRemainingMs = 900;
+    if (event === 'clear') bonuses!.clearLevel();
+    system.render();
+    expect(icon.visible).toBe(false);
+    system.destroy();
+  });
+
+  it('translates an absorbing multiplier with the Packet when an Endless section changes coordinates', () => {
+    const { world, system, bonuses } = createSceneHarness(true);
+    world.packet.x = 24;
+    world.packet.y = 8;
+    bonuses!.update(0);
+    system.capturePreviousState();
+    system.update(80);
+    system.render();
+    const icon = system.scene.getObjectByName('score-bonus-bug')!;
+    const before = icon.position.clone();
+    const rotation = icon.quaternion.clone();
+    world.packet.y += 16;
+    world.packet.tile.y += 1;
+    system.onEndlessShift(16);
+    system.render();
+    expect(icon.visible).toBe(true);
+    expect(icon.position.z).toBeCloseTo(before.z + 16);
+    expect(icon.position.y).toBeCloseTo(before.y);
+    expect(icon.quaternion.angleTo(rotation)).toBeLessThan(1e-7);
     system.destroy();
   });
 

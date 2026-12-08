@@ -11,6 +11,9 @@
     --packet-muted: #9aaab9;
     --packet-line: #273b49;
     --packet-heading-font: 'Orbitron', ui-sans-serif, system-ui, sans-serif;
+    --packet-fade-duration: 180ms;
+    --packet-control-duration: 140ms;
+    --packet-ease: cubic-bezier(0.22, 0.65, 0.3, 1);
 }
 
 .game-shell {
@@ -20,6 +23,41 @@
 }
 .game-shell [hidden] {
     display: none !important;
+}
+.packet-presence {
+    transition: opacity var(--packet-fade-duration) var(--packet-ease),
+        display var(--packet-fade-duration) allow-discrete;
+}
+.packet-presence[hidden] {
+    opacity: 0;
+    pointer-events: none;
+}
+@starting-style {
+    .packet-presence:not([hidden]) {
+        opacity: 0;
+    }
+}
+.packet-content-enter,
+.packet-race-status,
+.packet-race-scores,
+.packet-race-warning,
+.packet-multiplayer-alert,
+.packet-note[role] {
+    animation: packet-enter var(--packet-fade-duration) var(--packet-ease) both;
+}
+/* The old panel is a visual snapshot. Input belongs to the new screen throughout the fade. */
+::view-transition {
+    pointer-events: none;
+}
+::view-transition-group(.packet-crossfade),
+::view-transition-old(.packet-crossfade),
+::view-transition-new(.packet-crossfade) {
+    animation-duration: var(--packet-fade-duration);
+    animation-timing-function: var(--packet-ease);
+}
+:root:active-view-transition .packet-panel {
+    /* The captured viewport already supplies its entrance opacity. */
+    animation-duration: 0s, 10s;
 }
 .packet-ui {
     z-index: 80;
@@ -39,6 +77,7 @@
     overflow: hidden;
     pointer-events: none;
     user-select: none;
+    transition: opacity var(--packet-fade-duration) var(--packet-ease);
 }
 .packet-ui[data-backdrop='scene'] .packet-ambient {
     opacity: 0.55;
@@ -105,11 +144,11 @@
 }
 .packet-bit > span {
     grid-area: 1 / 1;
-    animation: packet-bit-switch var(--bit-flip) steps(1, end) var(--bit-delay) infinite;
+    animation: packet-bit-switch var(--bit-flip) ease-in-out var(--bit-delay) infinite alternate;
 }
 .packet-bit > span:last-child {
     opacity: 0;
-    animation-direction: reverse;
+    animation-direction: alternate-reverse;
 }
 .packet-ui[data-backdrop='scene'] {
     background: rgb(2 4 11 / 68%);
@@ -129,7 +168,7 @@
     --packet-panel-accent: var(--packet-cyan);
     box-shadow: 7px 7px 0 rgb(0 0 0 / 35%);
     animation:
-        packet-enter 180ms ease-out both,
+        packet-enter var(--packet-fade-duration) var(--packet-ease) both,
         packet-panel-shadow 10s ease-in-out -3s infinite alternate;
 }
 .packet-panel::before,
@@ -185,7 +224,7 @@
         -7px 0 0 currentColor,
         -14px 0 0 currentColor;
     opacity: 0.2;
-    animation: packet-pixel-pulse 9s steps(1, end) -2s infinite;
+    animation: packet-pixel-pulse 9s ease-in-out -2s infinite;
 }
 .packet-heading {
     margin: 0;
@@ -218,8 +257,17 @@
     width: 100%;
     height: 100%;
 }
+.packet-wordmark .packet-heading,
+.packet-enemy-portrait img {
+    transition: opacity var(--packet-fade-duration) var(--packet-ease);
+}
+.packet-wordmark canvas,
+.packet-enemy-portrait canvas,
+[data-bonus] canvas {
+    animation: packet-enter var(--packet-fade-duration) var(--packet-ease) both;
+}
 .packet-wordmark[data-ready='true'] .packet-heading {
-    @apply sr-only;
+    opacity: 0;
 }
 .packet-eyebrow {
     margin: 0;
@@ -251,9 +299,11 @@
     color: var(--packet-text);
     cursor: pointer;
     transition:
-        border-color 120ms ease-out,
-        background-color 120ms ease-out,
-        transform 140ms ease-out;
+        border-color var(--packet-control-duration) var(--packet-ease),
+        background-color var(--packet-control-duration) var(--packet-ease),
+        color var(--packet-control-duration) var(--packet-ease),
+        box-shadow var(--packet-control-duration) var(--packet-ease),
+        transform var(--packet-control-duration) var(--packet-ease);
 }
 .packet-button:hover {
     border-color: var(--packet-cyan);
@@ -343,7 +393,7 @@
         5px 5px 0 rgb(0 0 0 / 42%),
         0 12px 28px rgb(0 0 0 / 32%);
     list-style: none;
-    animation: packet-select-open 100ms ease-out both;
+    --packet-fade-duration: var(--packet-control-duration);
 }
 .packet-select[data-placement='top'] .packet-select-list {
     top: auto;
@@ -363,6 +413,9 @@
     letter-spacing: 0.035em;
     white-space: nowrap;
     cursor: pointer;
+    transition: color var(--packet-control-duration) var(--packet-ease),
+        background-color var(--packet-control-duration) var(--packet-ease),
+        border-color var(--packet-control-duration) var(--packet-ease);
 }
 .packet-select-option[data-active] {
     border-left-color: var(--packet-cyan);
@@ -378,6 +431,9 @@
     flex: none;
     border: 1px solid var(--packet-line);
     background: transparent;
+    transition: background-color var(--packet-control-duration) var(--packet-ease),
+        border-color var(--packet-control-duration) var(--packet-ease),
+        box-shadow var(--packet-control-duration) var(--packet-ease);
 }
 .packet-select-option[aria-selected='true'] .packet-select-marker {
     border-color: var(--packet-cyan);
@@ -559,12 +615,168 @@
     color: var(--packet-pink);
     font-variant-numeric: tabular-nums;
 }
+.packet-hud-powerup {
+    flex-direction: column;
+    gap: 4px;
+    pointer-events: auto;
+}
 .packet-hud-pause {
     width: auto;
     min-width: 76px;
     min-height: 44px;
     padding: 8px 12px;
     pointer-events: auto;
+}
+.packet-multiplayer {
+    z-index: 20;
+    background: #02040b;
+    color: var(--packet-text);
+    font-family: var(--packet-heading-font);
+}
+.packet-race-status {
+    position: absolute;
+    top: max(12px, env(safe-area-inset-top));
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--packet-line);
+    background: rgb(5 9 18 / 88%);
+    font-size: 0.65rem;
+    letter-spacing: 0.08em;
+    transform: translateX(-50%);
+}
+.packet-race-status strong {
+    color: var(--packet-gold);
+    font-size: 1rem;
+    font-variant-numeric: tabular-nums;
+}
+.packet-race-scores {
+    position: absolute;
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    display: grid;
+    min-width: min(260px, 50vw);
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--packet-line);
+    background: rgb(5 9 18 / 88%);
+    font-size: 0.7rem;
+    list-style: none;
+}
+.packet-race-scores li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 0;
+}
+.packet-race-scores li[data-local='true'] {
+    color: var(--packet-gold);
+}
+.packet-race-player {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.packet-race-player i {
+    display: inline-block;
+    width: 0.55rem;
+    height: 0.55rem;
+    margin-right: 7px;
+    box-shadow: 0 0 8px currentColor;
+}
+.packet-race-warning,
+.packet-multiplayer-alert {
+    position: absolute;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    left: 50%;
+    max-width: min(90vw, 620px);
+    margin: 0;
+    padding: 10px 14px;
+    border: 1px solid var(--packet-pink);
+    background: rgb(24 5 18 / 92%);
+    color: var(--packet-pink);
+    font-size: 0.72rem;
+    transform: translateX(-50%);
+}
+.packet-arena-warning,
+.packet-spectating {
+    position: absolute;
+    top: max(64px, calc(env(safe-area-inset-top) + 64px));
+    left: 50%;
+    margin: 0;
+    padding: 7px 12px;
+    border: 1px solid var(--packet-gold);
+    background: rgb(24 8 5 / 88%);
+    color: var(--packet-gold);
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+    transform: translateX(-50%);
+}
+.packet-arena-warning {
+    animation: packet-arena-warning-pulse 2s ease-in-out infinite;
+    transition: opacity var(--packet-fade-duration) var(--packet-ease),
+        display var(--packet-fade-duration) allow-discrete,
+        color var(--packet-fade-duration) linear,
+        border-color var(--packet-fade-duration) linear;
+}
+.packet-spectating {
+    top: max(104px, calc(env(safe-area-inset-top) + 104px));
+    border-color: var(--packet-line);
+    background: rgb(5 9 18 / 88%);
+    color: var(--packet-text-muted);
+}
+@keyframes packet-arena-warning-pulse {
+    50% {
+        box-shadow: 0 0 20px currentColor;
+    }
+}
+.packet-race-inventory {
+    position: absolute;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 128px);
+    z-index: 1;
+}
+.packet-race-leave,
+.packet-race-boost {
+    position: absolute;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    z-index: 1;
+    width: auto;
+    pointer-events: auto;
+}
+.packet-race-boost {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 56px);
+    flex-direction: column;
+}
+.packet-race-boost[aria-pressed='true'] {
+    border-color: var(--packet-focus);
+    background: var(--packet-raised);
+    box-shadow: inset 3px 0 0 var(--packet-cyan);
+}
+@media (max-width: 680px) {
+    .packet-race-status {
+        top: auto;
+        bottom: max(12px, env(safe-area-inset-bottom));
+        left: max(12px, env(safe-area-inset-left));
+        transform: none;
+    }
+    .packet-race-scores {
+        right: max(12px, env(safe-area-inset-right));
+        left: max(12px, env(safe-area-inset-left));
+        min-width: 0;
+    }
+    .packet-race-leave {
+        bottom: calc(max(12px, env(safe-area-inset-bottom)) + 54px);
+    }
+    .packet-race-inventory {
+        bottom: calc(max(12px, env(safe-area-inset-bottom)) + 182px);
+    }
+    .packet-race-boost {
+        bottom: calc(max(12px, env(safe-area-inset-bottom)) + 110px);
+    }
 }
 .packet-dev-link {
     position: fixed;
@@ -613,10 +825,10 @@
 }
 @keyframes packet-bit-switch {
     0%,
-    49% {
+    46% {
         opacity: 1;
     }
-    50%,
+    54%,
     100% {
         opacity: 0;
     }
@@ -672,16 +884,6 @@
     }
     to {
         border-color: #72c8cf;
-    }
-}
-@keyframes packet-select-open {
-    from {
-        opacity: 0;
-        transform: translateY(-3px);
-    }
-    to {
-        opacity: 1;
-        transform: none;
     }
 }
 @keyframes packet-corner-breathe {
@@ -745,7 +947,15 @@
 .game-shell[data-menu-motion='reduced'] .packet-button {
     transform: none !important;
 }
+:root:has(.game-shell[data-menu-motion='reduced']) {
+    --packet-fade-duration: 0s;
+    --packet-control-duration: 0s;
+}
 @media (prefers-reduced-motion: reduce) {
+    :root:has(.game-shell[data-menu-motion='system']) {
+        --packet-fade-duration: 0s;
+        --packet-control-duration: 0s;
+    }
     .game-shell[data-menu-motion='system'] *,
     .game-shell[data-menu-motion='system'] *::before,
     .game-shell[data-menu-motion='system'] *::after {

@@ -281,6 +281,8 @@ describe('GameShell', () => {
         expect(first.pause).toHaveBeenCalledOnce();
         first.emit({ paused: true, result: null });
         expect(canvas.closest('[inert]')).not.toBeNull();
+        expect(canvas.closest('[hidden]')).toBeNull();
+        expect(page.find('[data-game-hud]').hidden).toBe(true);
         fireEvent.click(page.action('restart'));
         fireEvent.click(page.action('confirm'));
         await flushStart();
@@ -350,7 +352,9 @@ describe('GameShell', () => {
         expect(page.action('help-basics').classList.contains('packet-primary')).toBe(true);
         expect(
             Array.from(page.root.querySelectorAll('dt')).map((node) => node.textContent)
-        ).toEqual(['Move', 'Survive', 'Pause']);
+        ).toEqual(['Move', 'Survive', 'Pause', 'Battle Royale boost']);
+        expect(page.find('#packet-help-content').textContent).toContain('125 ms burst');
+        expect(page.find('#packet-help-content').textContent).toContain('spending 40 points per second only while moving');
         expect(page.root.querySelector('.packet-enemy')).toBeNull();
         expect(mountEnemyPortraits).not.toHaveBeenCalled();
 
@@ -877,6 +881,8 @@ describe('GameShell', () => {
         fireEvent.click(page.find('[role="option"][data-value="reduced"]'));
         expect(page.store.getMotion()).toBe('reduced');
         expect(page.find('.game-shell').getAttribute('data-menu-motion')).toBe('reduced');
+        expect(motion.getAttribute('aria-expanded')).toBe('false');
+        expect(page.find('[role="listbox"]').hasAttribute('inert')).toBe(true);
         page.key('Escape');
         expect(page.screen()).toBe('paused');
         expect(page.document.activeElement).toBe(page.find('[role="dialog"]'));
@@ -1173,7 +1179,10 @@ describe('GameShell', () => {
         expect(page.document.activeElement).toBe(page.action('back'));
         page.key('Escape');
         page.find('[role="dialog"]').focus();
-        expect(page.key(' ').defaultPrevented).toBe(true);
+        expect(page.key(' ').defaultPrevented).toBe(false);
+        expect(game.resume).not.toHaveBeenCalled();
+        expect(page.screen()).toBe('paused');
+        expect(page.key('Escape').defaultPrevented).toBe(true);
         expect(game.resume).toHaveBeenCalledOnce();
         expect(page.screen()).toBe('playing');
     });

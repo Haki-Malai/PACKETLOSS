@@ -1,4 +1,3 @@
-import { getScoreBonusStatus, setScoreBonusStatus } from '../../state/gameState';
 import {
     SCORE_BONUS_ACTIVE_MS,
     SCORE_BONUS_TIERS,
@@ -23,10 +22,12 @@ export class ScoreBonusSystem {
     private activeRemainingMs = 0;
     private activeKind: ScoreBonusKind | null = null;
 
+    /** Places the level's authored icons and optionally notifies presentation when one is awarded. */
     constructor(
         private readonly world: WorldState,
         private readonly collectibles: Pick<CollectibleSystem, 'getPointCount'>,
-        private readonly tiles: readonly TilePosition[]
+        private readonly tiles: readonly TilePosition[],
+        private readonly onCollected?: (_pickup: ScoreBonusPickup) => void,
     ) {
         this.initialPointCount = collectibles.getPointCount();
         this.placePickups();
@@ -38,7 +39,7 @@ export class ScoreBonusSystem {
         return this.pickups;
     }
 
-    /** Checks fixed pickups and advances the active boost in simulation time. */
+    /** Checks fixed pickups, advances the boost timer, and reports each awarded icon. */
     update(deltaMs: number): void {
         if (!this.world.isMoving) return;
         if (
@@ -67,6 +68,7 @@ export class ScoreBonusSystem {
                 this.activeRemainingMs = SCORE_BONUS_ACTIVE_MS;
                 this.activeKind = pickup.kind;
                 this.world.scoreBonusMultiplier *= pickup.multiplier;
+                this.onCollected?.(pickup);
             }
         }
         this.publishStatus();
@@ -127,6 +129,8 @@ export class ScoreBonusSystem {
                         phase: 'available' as const,
                     }
                   : null;
-        if (next || getScoreBonusStatus()) setScoreBonusStatus(next);
+        if (next || this.world.gameState.getScoreBonusStatus()) {
+            this.world.gameState.setScoreBonusStatus(next);
+        }
     }
 }

@@ -1,46 +1,58 @@
-import { useSyncExternalStore } from 'react';
-import { GameEvent, gameEvents, getGameState, getScoreBonusStatus } from '../../state/gameState';
+import { useCallback, useSyncExternalStore } from 'react';
+import {
+    GameEvent,
+    getDefaultGameStateStore,
+    type GameStateStore,
+    type PowerupStatus,
+} from '../../state/gameState';
 import type { DebugStore } from './debugStore';
 import { MenuButton } from './MenuPanel';
 
-/**
- * Subscribes the HUD to score changes without subscribing to the entire game state.
- *
- * @returns A cleanup function that removes the score listener.
- */
-const subscribeScore = (listener: () => void) => {
-    gameEvents.on(GameEvent.ScoreChanged, listener);
-    return () => gameEvents.off(GameEvent.ScoreChanged, listener);
-};
-/**
- * Subscribes the HUD to life-count changes.
- *
- * @returns A cleanup function that removes the lives listener.
- */
-const subscribeLives = (listener: () => void) => {
-    gameEvents.on(GameEvent.LivesChanged, listener);
-    return () => gameEvents.off(GameEvent.LivesChanged, listener);
-};
-/** Subscribes the HUD to discrete multiplier status changes. */
-const subscribeBonus = (listener: () => void) => {
-    gameEvents.on(GameEvent.BonusChanged, listener);
-    return () => gameEvents.off(GameEvent.BonusChanged, listener);
-};
-/** Reads a primitive score snapshot so unrelated state updates do not rerender the HUD. */
-const getScore = () => getGameState().score;
-/** Reads a nonnegative whole life count as a stable primitive snapshot. */
-const getLives = () => Math.max(0, Math.floor(getGameState().lives));
-
-export function Hud({ onPause }: { onPause: () => void }) {
+export function Hud({
+    onPause,
+    onActivatePowerup,
+    hidden = false,
+    gameState = getDefaultGameStateStore(),
+}: {
+    onPause: () => void;
+    onActivatePowerup?: () => void;
+    hidden?: boolean;
+    gameState?: GameStateStore;
+}) {
+    const subscribeScore = useCallback((listener: () => void) => {
+        gameState.on(GameEvent.ScoreChanged, listener);
+        return () => gameState.off(GameEvent.ScoreChanged, listener);
+    }, [gameState]);
+    const subscribeLives = useCallback((listener: () => void) => {
+        gameState.on(GameEvent.LivesChanged, listener);
+        return () => gameState.off(GameEvent.LivesChanged, listener);
+    }, [gameState]);
+    const subscribeBonus = useCallback((listener: () => void) => {
+        gameState.on(GameEvent.BonusChanged, listener);
+        return () => gameState.off(GameEvent.BonusChanged, listener);
+    }, [gameState]);
+    const getScore = useCallback(() => gameState.getSnapshot().score, [gameState]);
+    const getLives = useCallback(
+        () => Math.max(0, Math.floor(gameState.getSnapshot().lives)),
+        [gameState]
+    );
+    const subscribePowerup = useCallback((listener: () => void) => {
+        gameState.on(GameEvent.PowerupChanged, listener);
+        return () => gameState.off(GameEvent.PowerupChanged, listener);
+    }, [gameState]);
+    const getPowerup = useCallback(() => gameState.getPowerupStatus(), [gameState]);
+    const powerup = useSyncExternalStore(subscribePowerup, getPowerup);
+    const getBonus = useCallback(() => gameState.getScoreBonusStatus(), [gameState]);
     // HUD is event-driven through game state events.
     const score = useSyncExternalStore(subscribeScore, getScore);
     const lives = useSyncExternalStore(subscribeLives, getLives);
-    const bonus = useSyncExternalStore(subscribeBonus, getScoreBonusStatus);
+    const bonus = useSyncExternalStore(subscribeBonus, getBonus);
     // HUD is rendered in DOM overlay; no canvas draw required.
     return (
         <div
-            className="packet-hud absolute inset-x-0 bottom-0 flex items-center justify-between gap-4"
+            className="packet-hud packet-presence absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
             data-game-hud="true"
+            hidden={hidden}
         >
             <div className="packet-hud-section flex flex-col gap-1" data-hud-score="true">
                 <span className="packet-hud-label">Score</span>
@@ -49,7 +61,7 @@ export function Hud({ onPause }: { onPause: () => void }) {
                 </span>
             </div>
             {bonus && (
-                <div className="packet-hud-section flex flex-col gap-1" data-hud-bonus={bonus.phase}>
+                <div key={bonus.phase} className="packet-hud-section packet-content-enter flex flex-col gap-1" data-hud-bonus={bonus.phase}>
                     <span className="packet-hud-label">{bonus.phase === 'active' ? 'Boost' : 'Pickups'}</span>
                     <span className="packet-hud-score" aria-label={bonus.phase === 'active'
                         ? `${bonus.kind} boost, ${bonus.multiplier} times, ${bonus.seconds} seconds active`
@@ -64,6 +76,7 @@ export function Hud({ onPause }: { onPause: () => void }) {
                     {lives}
                 </span>
             </div>
+            {onActivatePowerup && <PowerupInventory status={powerup} onActivate={onActivatePowerup} />}
             <MenuButton
                 layout="compact"
                 className="packet-hud-pause"
@@ -71,6 +84,33 @@ export function Hud({ onPause }: { onPause: () => void }) {
                 onClick={onPause}
             >
                 Pause
+            </MenuButton>
+        </div>
+    );
+}
+
+const POWERUP_LABELS = {
+    blast: 'Blast',
+    'reverse-blast': 'Reverse blast',
+    laser: 'Laser',
+    missile: 'Trace',
+} as const;
+
+/** Shared keyboard and touch inventory presentation for solo and authoritative multiplayer. */
+export function PowerupInventory({ status, onActivate, disabled = false }: {
+    status: PowerupStatus;
+    onActivate: () => void;
+    disabled?: boolean;
+}) {
+    return (
+        <div className="packet-hud-section flex flex-col gap-1" data-hud-powerup="true">
+            <span className="packet-hud-label">Weapon</span>
+            <MenuButton layout="compact" className="packet-hud-powerup"
+                aria-label={status.kind ? 'Use ' + POWERUP_LABELS[status.kind] : 'Weapon inventory empty'}
+                disabled={disabled || !status.kind || status.casting}
+                onClick={onActivate}>
+                <span key={status.kind} className="packet-content-enter">{status.kind ? POWERUP_LABELS[status.kind] : 'Empty'}</span>
+                <span className="text-packet-text-muted text-xs">{status.casting ? 'Casting…' : 'E · Use'}</span>
             </MenuButton>
         </div>
     );
@@ -84,14 +124,14 @@ export function DebugOverlay({ store }: { store: DebugStore }) {
         <>
             <pre
                 id="runtime-debug-panel"
-                className={`${classes} top-[max(8px,env(safe-area-inset-top))]`}
+                className={`packet-presence ${classes} top-[max(8px,env(safe-area-inset-top))]`}
                 hidden={!snapshot.enabled}
             >
                 {snapshot.runtimeText}
             </pre>
             <pre
                 id="collision-debug-panel"
-                className={`${classes} top-[calc(52px+env(safe-area-inset-top))]`}
+                className={`packet-presence ${classes} top-[calc(52px+env(safe-area-inset-top))]`}
                 hidden={!snapshot.enabled}
             >
                 {snapshot.collisionText}

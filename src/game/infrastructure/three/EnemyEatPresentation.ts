@@ -19,6 +19,7 @@ export class EnemyEatPresentation {
     }
   }
 
+  /** Emits and absorbs each pixel on its own staggered phase between the two displayed actors. */
   sample(source: Object3D, target: Object3D, progress: number): void {
     const elapsed = MathUtils.clamp(progress, 0, 1);
     this.group.visible = elapsed > 0 && elapsed < 1;
@@ -36,7 +37,7 @@ export class EnemyEatPresentation {
       pixel.position.z += Math.sin(angle) * spread;
       pixel.position.y += Math.sin(phase * Math.PI) * 2;
       pixel.rotation.set(phase * 5 + i, phase * 4, 0);
-      pixel.scale.setScalar(1 - phase * 0.85);
+      pixel.scale.setScalar(MathUtils.smootherstep(phase, 0, 0.12) * (1 - MathUtils.smoothstep(phase, 0.12, 1)));
       pixel.visible = phase > 0 && phase < 1;
     });
   }

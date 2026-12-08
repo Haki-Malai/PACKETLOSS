@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ASSET_CATALOG, type AssetPreviewEntry } from './assetCatalog';
 import { AssetPreviewSession } from './AssetPreviewSession';
 import type {
@@ -10,6 +10,7 @@ import { PreviewPlayback } from './PreviewPlayback';
 
 /**
  * Owns the gallery preview session, thumbnail generation, and playback synchronization.
+ * Draws the new selection before paint so its first pose is ready for the inspector crossfade.
  * Effect cleanup cancels scheduled frames, disconnects resize observation, and disposes the session.
  *
  * @param selected - Asset to inspect; a new selection resets playback and transforms.
@@ -117,7 +118,7 @@ export function useAssetInspector(
         };
     }, [attempt, thumbnails, onReady]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         playback.select(selected);
         lastTimestamp.current = undefined;
         setTransform({ rotation: 0, flipX: false, flipY: false });
@@ -128,7 +129,10 @@ export function useAssetInspector(
             speed: playback.speed,
             loop: playback.loop,
         });
-        if (ready) viewport.current?.select(selected);
+        if (ready && viewport.current) {
+            viewport.current.select(selected);
+            viewport.current.render(playback.timeMs);
+        }
     }, [selected, playback, ready]);
 
     useEffect(() => {

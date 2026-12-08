@@ -8,7 +8,7 @@ Tests use Vitest and live in `src/__tests__/`. They cover movement and collision
 - `pnpm typecheck` — check TypeScript types.
 - `pnpm lint` — run ESLint with zero warnings allowed.
 - `pnpm build` — create the production bundle.
-- `pnpm test:all` — run all three checks and build the production bundle.
+- `pnpm test:all` — typecheck the app, shared simulation, server, APIs, and development tools; run lint and tests; build frontend, server, and Lambda artifacts.
 
 Run a focused test while working on a feature:
 
@@ -28,6 +28,118 @@ Each test should identify a meaningful failure it would catch. Prefer small auth
 - Consolidate duplicate assertions across layers. Keep distinct regressions even if that means more tests; test count and coverage percentage are not the goal.
 
 Run the relevant test first, then `pnpm test:all` before handing off code changes unless the user has deferred those checks. Report exactly which checks ran and which remain unverified.
+
+## Offensive weapon regression scenarios
+
+- Powerup parity checks compare direct GLB playback with gameplay and the Asset Lab for all 22 assets, including geometry ownership, absolute clip timing, morph animation, expiry, and rewind. Blast presentation checks protect the authored front’s alignment with the damage radius. Reverse-blast checks cover its full-size dark well, a single hit that honors temporary protection, shortened cast expiry, inward collapse, companion recovery, and disposal of private materials without releasing shared GLB geometry. Blast regressions cover the enlarged radius through walls, exact edge contact and near misses, fast crossings during the visible fade at different step sizes, expiry, temporary spawn/portal immunity, death after immunity expires, and authoritative elimination with unchanged final scores and rankings.
+- Shared combat/collision tests exercise moving-target crossings, fast projectiles through thin walls, rounded diagonal corners, earliest wall-versus-target impact, blocked launch bodies, uncapped flat-front laser reach to the first solid wall across its width, straight off-map travel through unlinked openings, delayed portal return and self-hits in all four directions, walls before/after teleportation, and current arena mouths after shrinking, mechanical caster attachment, beam clipping, area boundaries, owner exclusion, protection, target loss, and teleport gaps. Topology changes must affect the next collision step.
+- Missile scenarios use an authored winding corridor and a side junction. They check cardinal travel, reachable-target pursuit and reacquisition, straight untargeted junction travel, forced bends, blocked routes, no reversal, corner-safe launches, full one-second startup before release from the moving Packet, release headings after windup turns, two-unit body grazing hits and near misses, narrow-passage clearance, immediate harmless dead-end self-destruction, survival through eight turns, target impact after the third turn, exact three-second lifetime self-destruction and effect cleanup, and 60/120/144 Hz step sizes. Solo integration uses the authored demo maze to check a windup turn, and multiplayer checks the authoritative release heading. Presentation checks attached startup motion and direction, late-snapshot waiting, stable missile identity at detachment, independent flight, and launch-effect cleanup. Snapshot checks cover detached corner history, restoration, strict cardinal headings and histories longer than three turns, coalesced two-corner interpolation without diagonal shortcuts, and Endless history rebasing.
+- Solo integration checks cover deterministic two-per-kind layouts, excluded core/multiplier/spawn tiles, inventory replacement, collection during casting, one-use consumption, unchanged score/completion, harmless ranged enemy defeat and jail return, death/reset/disposal, pause, and Endless retention/rebasing.
+- Input/HUD checks cover E and touch activation, keys 1–4 in development, repeated/modified keys, typing and focused controls, casting, death, inactive menus, stalled online sessions, and production grant rejection. Movement and activation may be requested on the same tick.
+- Protocol and transport checks cover authoritative inventory, independent activation acknowledgement, stale/duplicate commands, deep snapshot restoration, reconnects, stable effect IDs, and coalesced snapshots. Laser regression checks hold solo/online position and facing through afterglow, resume buffered turns, and prevent local prediction or remote interpolation from drifting during the hold. Authored GLB tests confirm release timing and full-length DNA coverage beyond the authored beam length. Wall-impact checks cover contact only after growth, bounded sampling between snapshots, moving endpoints, paused and rewound animation, zero reach, and private material disposal without releasing GLB geometry early. Laser body-impact checks cover rear entry points in all four directions, grazing contact, protected targets and near misses, earliest-hit ownership, snapshot transport, directional cosmetic recoil, pause/rewind, and resource disposal. Portal regressions also cover default/demo death and respawn, returned spans and portal flashes during pause/rewind, compact snapshot validation and detached copies, Endless rebasing, and terminal multiplayer afterglow. These checks do not create a renderer.
+- Browser playtesting requires explicit authorization. When authorized, check missile wall/corner impacts and target tracking, laser reach against walls, blast/vortex timing, touch use while steering, pause/scaling, and visible alignment at gameplay scale. Automated checks alone do not establish gameplay feel.
+
+## Battle Royale and multiplayer regression scenarios
+
+- `battleArenaPresentation.test.ts` verifies full boundary rails, clean corners, portal openings, clear pickup lanes, and retained-only geometry at all 21 sizes. An authored junction checks pulse ownership across rail faces, portal tips, and a branch with both disappearing and surviving segments. Corner tests check Classic’s three-pixel caps in every orientation without outward stubs. Countdown tests cover increasing pulse frequency, reduced motion, normal outlines before play, and the return to steady pink at the final size. The contraction scenario checks stationary retained walls, gentle motion onset, retiring seams reaching zero height, bounded incoming-wall overshoot, countdown-opacity continuity, open portals, and cleanup after settling. The real multiplayer scene with stubbed browser/GPU boundaries checks next-stage wall ownership, interrupted contraction disposal, reduced-motion completion, and cancellation during stage preparation. Wall/outline builder spies assert that every remaining closure uses prepared geometry without tracing or extrusion during gameplay, including delivery bursts that skip a stage and admission near the final boundary. Stationary and moving survivors retain the original camera bounds, zoom, projection, and follow continuity; disposal covers prepared stages that never become visible. Camera suites cover unrestricted edge following, shrinking bounds, resizing, and pixel alignment; latency tests check topology correction resets without camera snaps.
+
+- `battleArenaMap.test.ts` covers shared Endless-carver corner cleanup across the fixed axes and every nested boundary, corridor proportions and run limits alongside seed repeatability and variation, horizontal symmetry, protected logo/portal lanes, moving portals, and connectivity at every retained size. `dataRace.test.ts` covers immediate starts, seeded spawn rotation, contested pickups, shrink timing, boundary elimination, active-area refills, survivor and timeout rankings, reconnect state, development solo movement, and fresh rematches.
+- `gameStateSession.test.ts` and `localSimulation.test.ts` interleave independent sessions and exercise fixed-step lifecycle ownership. `tsconfig.simulation.json` is the Node-only import boundary for shared simulation and protocol modules.
+- Protocol and admission tests reject protocol versions one through nine before tickets or gameplay snapshots are accepted. They also admit the one-player snapshot shape required only by the local solo-practice server. Movement parity scenarios cover queued turns while reversing into portal mouths, and shared input tests cover keyboard filtering and touch direction locking.
+- Launcher, shell, room, input, and real network-bot tests cover `--multi` startup, refresh replacement, the configured bot count, and the development-only C shortcut. Authority tests verify one closure per request, unchanged movement/effect timers, stale-match and noncreator rejection, and the final-stage limit.
+- `multiplayerProtocol.test.ts` validates strict input messages and an enemy-free snapshot round trip through encoding, server-message validation, and reconstruction. `multiplayerRooms.test.ts` exercises room admission, readiness, reservations, creator transfer, persistence-before-results, outbox recovery, draining, overload aborts, and the maximum-uptime start boundary. `multiplayerTransport.test.ts` uses a real loopback WebSocket for authentication, origin, replay/rate-limit, payload, duplicate-connection, and reconnect behavior.
+- `multiplayerAvailability.test.tsx` and `multiplayerSocketClient.test.ts` cover status polling/backoff, drain-time reconnect and retry, continued direction/boost input sequencing, authoritative snapshot reconstruction, stale process/run rejection, cancelled admission, and cached React publication. Movement-only snapshots must remain available to the raw presentation store without notifying React; score, boost activity, displayed clock second, phase, connection, warning, room, and result changes must notify it. Back and local-run navigation invalidate delayed tickets and retained socket callbacks without discarding a valid reconnect reservation. Backend TypeScript tests cover owner authorization, regional exclusivity, ticket hashing/consumption data, result authorization, and operator stop policy.
+- `multiplayerSynchronization.test.ts` checks completed-tick acknowledgements, same-tick latest intent, late bursts, bounded scheduling, disconnect queue reset, and the terminal movement permission/solo exception.
+- `multiplayerLatency.test.ts` compares client render samples with corresponding authoritative ticks under 0–200 ms RTT, asymmetric latency, jitter, and 60/120/144 Hz rendering. It protects fractional-step immutability, failed-send handling, bounded stalls, publication ordering, camera continuity, corridor corners, portal endpoints, and remote effect timing. `multiplayerPresentation.test.ts` retains shader preparation, initial camera synchronization, current-state resampling, resize, hidden-tab recovery, single-loop scheduling, and cancellation/disposal coverage.
+- `multiplayerSnapshotSender.test.ts` checks newest-state delivery after congestion, control/map/terminal ordering, and timeout cleanup. Real loopback transport and bot tests exercise protocol-eleven admission and movement. `multiplayerRecovery.test.ts` checks exactly five retries, backoff, per-attempt deadlines, expiry, success, terminal failure, and cancellation. Hook/socket integration requires fresh credentials and complete room/map/snapshot admission, and checks silent streams even when pongs arrive.
+- `boost.test.ts` checks exact 125 ms taps, held 40-points-per-moving-second speed/cost, nonstacking presses, free wall and laser stops, proportionally charged partial travel, carried cost fractions, depletion and fresh presses, turns, portals, power-core collection, lifecycle cancellation, arena elimination, and remaining-score rankings. Multiplayer latency cases exercise paid taps/holds at 60/120/144 Hz under delay and jitter, retained private spending budgets, and stale-stream cancellation while keeping displayed score authoritative. Input tests cover touch capture with swipe steering, combined input sources, repeats, focused controls, lost capture, blur, hidden tabs, and match reset. Packet/scene tests cover low-score boost glow, sparks, binary details, stronger trails, power/color preservation, reduced motion, death precedence, and disposal. Solo input/shell tests reserve pause/resume shortcuts for Escape while preserving native Space button activation.
+- Development multiplayer shows low-frequency synchronization diagnostics; server `/internal/status` includes `coalescedSnapshots`. Automated checks do not establish browser visual smoothness, GPU frame time, or deployed network behavior.
+
+Run the main, server, and simulation TypeScript checks, full ESLint and Vitest suites, server and frontend builds, and backend TypeScript checks and Lambda build after multiplayer changes. Infrastructure validation lives in the infra repository and includes Terraform format/validate, unit tests, shell syntax, and workflow YAML parsing. Browser sessions, visual fairness review, latency/jitter playability, live ARM capacity, DNS/TLS, and regional lifecycle checks require their separately authorized environments; local tests do not establish those outcomes.
+
+When extending latency coverage, assert matching authoritative movement at corresponding ticks and camera continuity rather than merely positive movement. Acknowledgements must not invent movement between tick boundaries.
+
+## Full local development validation
+
+The development launcher and adapters must be checked without AWS credentials or
+network dependencies. Run the complete static and automated validation set from the
+repository root:
+
+```sh
+pnpm typecheck
+pnpm typecheck:server
+pnpm lint
+pnpm test
+pnpm build
+pnpm build:server
+```
+
+Run the backend checks with the same Node.js 24 toolchain:
+
+```sh
+pnpm typecheck:backend
+pnpm typecheck:dev
+pnpm test backend
+pnpm build:backend
+```
+
+When changing the launcher, cover argument and port validation, Compose dependency
+readiness, foreground shutdown, explicit reset scope, durable Docker volume reuse,
+legacy SQLite migration, and the absence of AWS credentials. Development API tests cover signed access/refresh tokens,
+signup confirmation and password recovery, account isolation, durable profile and
+single-player record retention, immutable record IDs, DynamoDB restart behavior, hashed
+single-use tickets, owner capability, internal-route authorization, process fencing,
+participant-only results, and interrupted-match recovery. Development Node adapter
+tests retain the real fsynced outbox and verify heartbeat, ticket, start, finish, replay,
+and abort-on-restart behavior against the loopback contract.
+
+For local automatic reload checks, use an idle Docker stack and verify server/shared gameplay/map edits produce a fresh game generation within the same run; old tickets and heartbeats must fail. Verify gateway and backend TypeScript edits restart their processes without replacing DynamoDB or resetting accounts, scores, or completed results. Introduce and fix a temporary source error to check recovery on the next save. Changing only frontend presentation must not restart the game. Watchers must remain active with `--detach`. The API regression suite also checks generation registration, unchanged uptime, durable account data, and Lambda cold starts retaining the current game generation.
+
+Run the two development-boundary suites directly while iterating:
+
+```sh
+pnpm test src/__tests__/developmentAdapters.test.ts
+pnpm test src/__tests__/developmentPlayers.test.ts
+pnpm test backend
+```
+
+The Docker HTTP/WebSocket smoke script needs no browser. With the stack running:
+
+```sh
+pnpm dev:detach --bots 0       # Reserve all seats for the scripted clients
+node dev/run.ts smoke                    # Accounts, scores, four players, full match, rematch
+node dev/run.ts smoke --localhost        # Same flow through localhost, including CORS preflights
+pnpm dev:stop
+pnpm dev:detach
+node dev/run.ts smoke --after-restart    # Guest session, score, and result survive restart
+```
+
+The full match takes just over three minutes. It creates isolated smoke identities and
+records in the local database and saves its restart evidence under `.packetloss-dev`.
+It must run without other active players occupying the single room.
+
+For an authorized manual browser check, start clean with:
+
+```sh
+pnpm dev:reset --bots 0
+```
+
+Open `http://127.0.0.1:1337` in separate browsers or browser profiles. Ordinary tabs
+share the API refresh cookie and cannot represent independent players reliably. Enter
+a name and Play as guest; multiplayer must become Ready automatically. Use two to four
+independent guests or seeded `@packetloss.local` accounts,
+create and join one room, ready every player, finish or leave the match, reconnect within
+the reservation window, and request a rematch. Also finish one Classic or Endless run,
+stop the launcher, start it again without `--reset`, and confirm the profile, retained
+score, and terminal multiplayer result remain available. A new signup and password reset
+both use local code `000000`.
+
+This manual flow checks the loopback browser/API/WebSocket integration and durable local
+storage. It does not verify email delivery, API Gateway/Cognito JWT validation, AWS service
+consistency and IAM, EC2 start/stop or regional exclusion, Route 53, HTTPS/WSS, nginx,
+certificate renewal, live network latency, ARM performance, idle shutdown, or maximum
+uptime enforcement outside the process. Record those as unverified unless their reviewed
+AWS/browser environments were exercised separately.
 
 ## Run flow and menu regression scenarios
 

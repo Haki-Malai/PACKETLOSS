@@ -1,0 +1,366 @@
+{
+  "version": 1,
+  "title": "PACKETLOSS Powerups",
+  "createdDate": "2026-10-04",
+  "authoring": "Blender MCP / Blender 5.2.1 LTS",
+  "status": "Powerup GLBs are the canonical geometry and animation source for gameplay and the Asset Lab; magnet remains preview-only.",
+  "sourceBlend": "asset-sources/powerups/powerups.blend",
+  "coordinates": {
+    "up": "+Y",
+    "forward": "-Z",
+    "groundPlane": "XZ",
+    "tileSize": 16,
+    "units": "Existing game world units; no import rescale required.",
+    "root": "Stationary at ground origin; animate descendants only.",
+    "packetCenter": [
+      0,
+      6.15,
+      0
+    ],
+    "packetPickupAnchor": [
+      0,
+      8.7,
+      0
+    ]
+  },
+  "playback": {
+    "fps": 30,
+    "selectClipByName": true,
+    "looping": "Use LoopRepeat only where loop=true.",
+    "oneshots": "Use LoopOnce and clampWhenFinished; remove expired effects after clip duration.",
+    "clock": "Drive from the same paused/scaled game presentation clock.",
+    "blend": "Packet companion cast poses start and end neutral; use a short ease when blending poses.",
+    "sourceExport": {
+      "format": "GLB",
+      "yUp": true,
+      "animationMode": "SCENE",
+      "splitByObject": false,
+      "activeSceneOnly": true,
+      "selectedObjectsOnly": true,
+      "sceneName": "Set scene name to entry.clip for export.",
+      "frameStart": 0,
+      "frameEnd": "round(durationSeconds * 30)"
+    }
+  },
+  "materials": {
+    "extensions": [
+      "KHR_materials_emissive_strength",
+      "KHR_materials_unlit"
+    ],
+    "textures": "None; self-contained mesh, material and transform/morph animation.",
+    "transparency": "Soft shells use standard alpha blend. Keep depthWrite disabled on transparent materials, as GLTFLoader does.",
+    "bloom": "Optional only. Review images use no compositor bloom.",
+    "layers": "Keep emissive surfaces and transparent shells in their authored order; do not flatten all materials to opaque."
+  },
+  "integration": {
+    "magnet": "Automatic after collection. Point attraction only. Loop magnet-field with packet-magnet while active. Rendered star motes are decorative; gameplay must move actual point instances.",
+    "blast": "Play packet-blast and blast-burst directly at the same age. The GLB shock front follows the 64-unit cubic damage envelope from 0.45 to 1.2 s and retires at 1.6 s; no runtime replacement effect.",
+    "reverse-blast": "Play packet-reverse-blast and reverse-blast-vortex directly at the same age. A lethal 64-unit pulse releases at 0.35 s; a soft dark well contracts to nothing by 1.1 s without further hits or opponent displacement.",
+    "laser": "Play packet-laser and laser-beam at the same age. Hold the Packet through 1.8 s. The GLB contains beam growth, DNA, and contact particles. Runtime adapts only the laser-span length and impact placement to the first solid wall, with straight off-map travel through open portals.",
+    "missile": "Trace uses the compatible missile key and filenames. Play the one-second packet-missile and missile-launch clips directly while following the moving Packet and its heading. Hold the final assembly pose until authoritative release, then reveal missile-flight at the same origin. Root motion and collision remain gameplay-owned; impact is a harmless visual burst.",
+    "collection": "Use each kind-collect for a local pickup absorption preview: 0.18 s intake + 0.12 s pulse. The target is above the Packet top face. Runtime must adapt position/trajectory from the actual collected location.",
+    "packetCompanion": "Runtime applies the authored packet-pose and eye transform curves to the existing procedural HologramPacket, preserving player color and appearance. Companion body and eye meshes remain hidden while charge decorations follow the player.",
+    "runtimeLoading": "PowerupAssets and PowerupPreviewAssets both play the canonical GLBs through PowerupModel. Authored geometry, colors, and clip timing are shared; only placement, aiming, beam reach, and companion pose retargeting depend on gameplay."
+  },
+  "review": {
+    "still": "asset-sources/powerups/powerups-review.png",
+    "animation": "asset-sources/powerups/powerups-review.gif",
+    "note": "Pickup, effect and Packet rows use different display scales. Review animation repeats clips independently; exported one-shots do not loop."
+  },
+  "assets": [
+    {
+      "file": "magnet-pickup.glb",
+      "clip": "pickup_idle",
+      "durationSeconds": 6,
+      "loop": true,
+      "root": "magnet-pickup-root",
+      "kind": "magnet",
+      "role": "pickup",
+      "nominalDiameter": 4,
+      "activation": "automatic-points-only"
+    },
+    {
+      "file": "blast-pickup.glb",
+      "clip": "pickup_idle",
+      "durationSeconds": 6,
+      "loop": true,
+      "root": "blast-pickup-root",
+      "kind": "blast",
+      "role": "pickup",
+      "nominalDiameter": 4,
+      "activation": "stored-button"
+    },
+    {
+      "file": "reverse-blast-pickup.glb",
+      "clip": "pickup_idle",
+      "durationSeconds": 6,
+      "loop": true,
+      "root": "reverse-blast-pickup-root",
+      "kind": "reverse-blast",
+      "role": "pickup",
+      "nominalDiameter": 4,
+      "activation": "stored-button"
+    },
+    {
+      "file": "laser-pickup.glb",
+      "clip": "pickup_idle",
+      "durationSeconds": 6,
+      "loop": true,
+      "root": "laser-pickup-root",
+      "kind": "laser",
+      "role": "pickup",
+      "nominalDiameter": 4,
+      "activation": "stored-button"
+    },
+    {
+      "file": "missile-pickup.glb",
+      "clip": "pickup_idle",
+      "durationSeconds": 6,
+      "loop": true,
+      "root": "missile-pickup-root",
+      "kind": "missile",
+      "role": "pickup",
+      "nominalDiameter": 4,
+      "activation": "stored-button",
+      "sourceBlend": "asset-sources/powerups/trace.blend"
+    },
+    {
+      "file": "magnet-field.glb",
+      "clip": "magnet_active",
+      "durationSeconds": 2.4,
+      "loop": true,
+      "root": "magnet-field-root",
+      "kind": "magnet",
+      "role": "effect",
+      "radius": 28,
+      "affects": "points-only",
+      "notes": "Decorative bits show inward motion; runtime supplies real collected points."
+    },
+    {
+      "file": "blast-burst.glb",
+      "clip": "blast_activate",
+      "durationSeconds": 1.6,
+      "loop": false,
+      "root": "blast-burst-root",
+      "kind": "blast",
+      "role": "effect",
+      "radius": 64,
+      "releaseSeconds": 0.45,
+      "notes": "Canonical exported GLB: amber bands, central flash, and exact cubic expansion; replaces the older Blender export."
+    },
+    {
+      "file": "reverse-blast-vortex.glb",
+      "clip": "vortex_activate",
+      "durationSeconds": 1.1,
+      "loop": false,
+      "root": "reverse-blast-vortex-root",
+      "kind": "reverse-blast",
+      "role": "effect",
+      "radius": 64,
+      "releaseSeconds": 0.35,
+      "notes": "Canonical exported GLB: one solid dark radial well with a narrow, smoothly feathered rim in its original vivid violet palette. No white flash, orbit lines, streams, or data fragments. Contracts completely by 1.1 s; the lethal pulse remains gameplay-owned."
+    },
+    {
+      "file": "laser-beam.glb",
+      "clip": "laser_activate",
+      "durationSeconds": 1.8,
+      "loop": false,
+      "root": "laser-beam-root",
+      "kind": "laser",
+      "role": "effect",
+      "length": 64,
+      "radius": 3.4,
+      "muzzle": [
+        0,
+        6.15,
+        -3
+      ],
+      "releaseSeconds": 0.48,
+      "notes": "Canonical GLB includes the full beam, DNA, shared laser-span growth, and animated wall-contact flare/ring/sparks. Runtime only adapts beam reach and contact placement to gameplay."
+    },
+    {
+      "file": "missile-flight.glb",
+      "clip": "missile_flight",
+      "durationSeconds": 0.8,
+      "loop": true,
+      "root": "missile-flight-root",
+      "kind": "missile",
+      "role": "projectile",
+      "projectileCenter": [
+        0,
+        10.2,
+        0
+      ],
+      "forward": "-Z",
+      "notes": "Trace faceted data shard with a cyan-white core and a seamless broken-pixel trail. The root stays stationary; gameplay owns position and cardinal heading.",
+      "sourceBlend": "asset-sources/powerups/trace.blend"
+    },
+    {
+      "file": "missile-launch.glb",
+      "clip": "missile_launch",
+      "durationSeconds": 1,
+      "loop": false,
+      "root": "missile-launch-root",
+      "kind": "missile",
+      "role": "launch",
+      "releaseSeconds": 1,
+      "sourceBlend": "asset-sources/powerups/trace.blend",
+      "notes": "Canonical one-second assembly clip: direct playback in gameplay and the Asset Lab. Final shard geometry matches missile-flight; hold the final pose while waiting for authoritative release."
+    },
+    {
+      "file": "missile-impact.glb",
+      "clip": "missile_impact",
+      "durationSeconds": 0.7,
+      "loop": false,
+      "root": "missile-impact-root",
+      "kind": "missile",
+      "role": "impact",
+      "radius": 10,
+      "sourceBlend": "asset-sources/powerups/trace.blend",
+      "notes": "White checksum flash, cyan/pink scanline tears, and square data fragments. Visual only: no splash damage."
+    },
+    {
+      "file": "packet-magnet.glb",
+      "clip": "packet-magnet-active",
+      "durationSeconds": 2.4,
+      "loop": true,
+      "root": "packet-magnet-root",
+      "releaseSeconds": 0.0,
+      "notes": "Fixed root; +Y forward in Blender / -Z in GLB; packet-pose center Z=6.15; transform-only keys baked at 30 fps. Seamless passive points-magnet loop.",
+      "kind": "magnet",
+      "role": "packet-companion"
+    },
+    {
+      "file": "packet-blast.glb",
+      "clip": "packet-blast-cast",
+      "durationSeconds": 1.6,
+      "loop": false,
+      "root": "packet-blast-root",
+      "releaseSeconds": 0.45,
+      "notes": "Fixed root; +Y forward in Blender / -Z in GLB; packet-pose center Z=6.15; transform-only keys baked at 30 fps. One-shot cast starts and ends at neutral; align effect release to releaseSeconds. GLB pose revised to stay centered and upright: uniform compression through 0.40 s, outward pop at the 0.45 s release, and neutral by 0.90 s; eyes stay open. This pose revision is applied to the exported GLB, not powerups.blend.",
+      "kind": "blast",
+      "role": "packet-companion"
+    },
+    {
+      "file": "packet-reverse-blast.glb",
+      "clip": "packet-vortex-cast",
+      "durationSeconds": 1.1,
+      "loop": false,
+      "root": "packet-reverse-blast-root",
+      "releaseSeconds": 0.35,
+      "notes": "Fixed root; +Y forward in Blender / -Z in GLB; packet-pose center Z=6.15; transform-only keys baked at 30 fps. One-shot cast starts and ends at neutral; align effect release to releaseSeconds. Recovery is retimed in this GLB to finish at 1.1 s while preserving the 0.35 s release; the older Blender source is not authoritative.",
+      "kind": "reverse-blast",
+      "role": "packet-companion"
+    },
+    {
+      "file": "packet-laser.glb",
+      "clip": "packet-laser-cast",
+      "durationSeconds": 1.8,
+      "loop": false,
+      "root": "packet-laser-root",
+      "releaseSeconds": 0.48,
+      "notes": "Fixed root; +Y forward in Blender / -Z in GLB; packet-pose center Z=6.15; transform-only keys baked at 30 fps. One-shot cast starts and ends at neutral; align effect release to releaseSeconds.",
+      "kind": "laser",
+      "role": "packet-companion"
+    },
+    {
+      "file": "packet-missile.glb",
+      "clip": "packet-missile-cast",
+      "durationSeconds": 1.0,
+      "loop": false,
+      "root": "packet-missile-root",
+      "releaseSeconds": 1,
+      "notes": "One-second Trace charge with upward data motes, restrained body compression, and eye focus. The Packet pose starts and ends neutral; the assembly model supplies the shard.",
+      "kind": "missile",
+      "role": "packet-companion",
+      "sourceBlend": "asset-sources/powerups/trace.blend"
+    },
+    {
+      "file": "magnet-collect.glb",
+      "clip": "pickup_collect",
+      "durationSeconds": 0.3,
+      "loop": false,
+      "root": "magnet-collect-root",
+      "kind": "magnet",
+      "role": "collection",
+      "absorbSeconds": 0.18,
+      "target": [
+        0,
+        8.7,
+        0
+      ],
+      "notes": "Local absorption to canonical Packet anchor; place or warp travel from actual pickup during integration.",
+      "confirmationHeight": 8.72
+    },
+    {
+      "file": "blast-collect.glb",
+      "clip": "pickup_collect",
+      "durationSeconds": 0.3,
+      "loop": false,
+      "root": "blast-collect-root",
+      "kind": "blast",
+      "role": "collection",
+      "absorbSeconds": 0.18,
+      "target": [
+        0,
+        8.7,
+        0
+      ],
+      "notes": "Local absorption to canonical Packet anchor; place or warp travel from actual pickup during integration.",
+      "confirmationHeight": 8.72
+    },
+    {
+      "file": "reverse-blast-collect.glb",
+      "clip": "pickup_collect",
+      "durationSeconds": 0.3,
+      "loop": false,
+      "root": "reverse-blast-collect-root",
+      "kind": "reverse-blast",
+      "role": "collection",
+      "absorbSeconds": 0.18,
+      "target": [
+        0,
+        8.7,
+        0
+      ],
+      "notes": "Local absorption to canonical Packet anchor; place or warp travel from actual pickup during integration.",
+      "confirmationHeight": 8.72
+    },
+    {
+      "file": "laser-collect.glb",
+      "clip": "pickup_collect",
+      "durationSeconds": 0.3,
+      "loop": false,
+      "root": "laser-collect-root",
+      "kind": "laser",
+      "role": "collection",
+      "absorbSeconds": 0.18,
+      "target": [
+        0,
+        8.7,
+        0
+      ],
+      "notes": "Local absorption to canonical Packet anchor; place or warp travel from actual pickup during integration.",
+      "confirmationHeight": 8.72
+    },
+    {
+      "file": "missile-collect.glb",
+      "clip": "pickup_collect",
+      "durationSeconds": 0.3,
+      "loop": false,
+      "root": "missile-collect-root",
+      "kind": "missile",
+      "role": "collection",
+      "absorbSeconds": 0.18,
+      "target": [
+        0,
+        8.7,
+        0
+      ],
+      "notes": "Local absorption to canonical Packet anchor; place or warp travel from actual pickup during integration.",
+      "confirmationHeight": 8.72,
+      "sourceBlend": "asset-sources/powerups/trace.blend"
+    }
+  ],
+  "sourceAuthority": "Shipped GLBs are canonical. Blender project files are historical authoring sources and may predate the exported animation revisions."
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { ViewTransition, useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import {
     CustomSelect,
     MenuButton,
@@ -10,6 +10,7 @@ import { LocalProfileStore } from '../../game/infrastructure/adapters/LocalProfi
 import { ASSET_CATALOG, type AssetPreviewEntry } from './assetCatalog';
 import type { PreviewCameraMode } from './AssetPreviewViewport';
 import { useAssetInspector } from './useAssetInspector';
+import { transitionMenu } from '../../game/ui/MenuMotion';
 
 /** Development entrypoint; importing it never constructs or resets a game. */
 export default function AssetShowcase() {
@@ -75,7 +76,7 @@ export default function AssetShowcase() {
                             <input
                                 className={inputLayout}
                                 type="search"
-                                placeholder="Player, scared, wall…"
+                                placeholder="Packet, scared, wall…"
                                 value={search}
                                 onChange={(event) => setSearch(event.target.value)}
                             />
@@ -88,7 +89,7 @@ export default function AssetShowcase() {
                                 value={category}
                                 options={[
                                     { value: '', label: 'All assets' },
-                                    ...['Player', 'Enemies', 'Points', 'Walls', 'Other'].map(
+                                    ...['Packet', 'Enemies', 'Powerups', 'Points', 'Walls', 'Other'].map(
                                         (value) => ({ value, label: value })
                                     ),
                                 ]}
@@ -109,7 +110,7 @@ export default function AssetShowcase() {
                                 disabled={!ready}
                                 aria-label={`${entry.name}, ${entry.state}`}
                                 aria-pressed={selected.id === entry.id}
-                                onClick={() => setSelected({ ...entry })}
+                                onClick={() => transitionMenu(motion, () => setSelected({ ...entry }))}
                             >
                                 <canvas
                                     ref={(node) => {
@@ -173,7 +174,7 @@ function AssetInspector({
             className="order-first flex min-h-0 min-w-0 flex-col p-4 min-[901px]:order-none min-[901px]:overflow-y-auto min-[901px]:p-5"
             aria-label="Asset inspector"
         >
-            <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
+            <div key={selected.id} className="packet-content-enter mb-4 flex shrink-0 items-center justify-between gap-3">
                 <div>
                     <p className="packet-eyebrow">{selected.category}</p>
                     <h2 className="mt-1 font-heading text-xl font-semibold">{selected.name}</h2>
@@ -183,27 +184,31 @@ function AssetInspector({
                     {selected.state}
                 </span>
             </div>
-            <div
-                ref={p.stage}
-                className="relative h-[min(48vh,420px)] min-h-60 overflow-hidden border border-packet-line bg-packet-void min-[901px]:flex-1"
-            >
-                <canvas
-                    ref={p.canvas}
-                    className={`absolute inset-0 size-full touch-none ${p.ready ? '' : 'invisible'}`}
-                    aria-label="Interactive 3D asset preview"
-                />
-                {!p.ready && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-packet-void px-6 text-center text-sm text-packet-muted">
+            <ViewTransition default="none" update="packet-crossfade">
+                <div
+                    ref={p.stage}
+                    data-preview={selected.id}
+                    className="relative h-[min(48vh,420px)] min-h-60 overflow-hidden border border-packet-line bg-packet-void min-[901px]:flex-1"
+                >
+                    <canvas
+                        ref={p.canvas}
+                        className="packet-presence absolute inset-0 size-full touch-none"
+                        hidden={!p.ready}
+                        inert={!p.ready}
+                        aria-label="Interactive 3D asset preview"
+                    />
+                    <div className="packet-presence absolute inset-0 flex flex-col items-center justify-center gap-4 bg-packet-void px-6 text-center text-sm text-packet-muted"
+                        hidden={p.ready} inert={p.ready} aria-hidden={p.ready}>
                         <p role={p.failed ? 'alert' : 'status'}>{p.status}</p>
                         {p.failed && <AssetButton onClick={p.retry}>Retry loading</AssetButton>}
                     </div>
-                )}
-                <span className="pointer-events-none absolute bottom-3 left-3 bg-packet-void/80 px-2 py-1 text-xs text-packet-muted">
-                    {p.camera === 'orbit'
-                        ? 'Orbit · Drag to rotate · Scroll to zoom'
-                        : 'Game camera · Scroll to zoom'}
-                </span>
-            </div>
+                    <span className="pointer-events-none absolute bottom-3 left-3 bg-packet-void/80 px-2 py-1 text-xs text-packet-muted">
+                        {p.camera === 'orbit'
+                            ? 'Orbit · Drag to rotate · Scroll to zoom'
+                            : 'Game camera · Scroll to zoom'}
+                    </span>
+                </div>
+            </ViewTransition>
             <fieldset className="mt-4 shrink-0" disabled={!p.ready}>
                 <legend className="sr-only">Inspector controls</legend>
                 <div className="flex flex-wrap items-center gap-2">

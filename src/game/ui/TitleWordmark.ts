@@ -6,6 +6,7 @@ import {
     Float32BufferAttribute,
     type InstancedMesh,
     Matrix4,
+    MathUtils,
     type Mesh,
     type MeshBasicMaterial,
     type MeshStandardMaterial,
@@ -41,6 +42,8 @@ export function mountTitleWordmark(host: HTMLElement, motion: MenuMotion = 'syst
     const corners: Vector3[] = [];
     let stopObservingMotion: (() => void) | undefined;
     let blinkTimer: ReturnType<typeof setTimeout> | undefined;
+    let blinkFrame: number | undefined;
+    let blinkStartedAt = 0;
     let motionActive = false;
     let dimmedLetter: number | null = null;
     let colors: Float32BufferAttribute;
@@ -58,9 +61,12 @@ export function mountTitleWordmark(host: HTMLElement, motion: MenuMotion = 'syst
         if (edges.instanceColor) edges.instanceColor.needsUpdate = true;
     };
 
+    /** Cancels both the idle wait and the short active fade, restoring the original lettering. */
     const stopBlink = (): boolean => {
         clearTimeout(blinkTimer);
         blinkTimer = undefined;
+        if (blinkFrame !== undefined) window.cancelAnimationFrame(blinkFrame);
+        blinkFrame = undefined;
         if (dimmedLetter === null) return false;
         setLetterBrightness(dimmedLetter, 1);
         dimmedLetter = null;
@@ -125,19 +131,30 @@ export function mountTitleWordmark(host: HTMLElement, motion: MenuMotion = 'syst
         blinkTimer = setTimeout(blink, 5000 + Math.random() * 4000);
     };
 
+    /** Schedules frames only during the selected letter's dip and recovery. */
     function blink(): void {
         blinkTimer = undefined;
         if (disposed) return;
+        dimmedLetter = Math.floor(Math.random() * glyphs.length);
+        blinkStartedAt = performance.now();
+        blinkFrame = window.requestAnimationFrame(sampleBlink);
+    }
+
+    /** Samples both the fill and outline at the display time, then returns the wordmark to idle. */
+    function sampleBlink(now: number): void {
+        blinkFrame = undefined;
+        if (disposed || dimmedLetter === null) return;
         try {
-            if (dimmedLetter === null) {
-                dimmedLetter = Math.floor(Math.random() * glyphs.length);
-                setLetterBrightness(dimmedLetter, 0.16);
-                render(true);
-                blinkTimer = setTimeout(blink, 110);
-            } else {
-                stopBlink();
-                render(true);
+            const elapsed = now - blinkStartedAt;
+            const dip = MathUtils.smootherstep(elapsed, 0, 55)
+                * (1 - MathUtils.smootherstep(elapsed, 55, 165));
+            setLetterBrightness(dimmedLetter, 1 - dip * 0.84);
+            render(true);
+            if (elapsed >= 165) {
+                dimmedLetter = null;
                 scheduleBlink();
+            } else {
+                blinkFrame = window.requestAnimationFrame(sampleBlink);
             }
         } catch {
             unavailable();

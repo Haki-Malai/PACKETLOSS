@@ -2,6 +2,16 @@ import { TilePosition } from '../valueObjects/TilePosition';
 import { Direction } from '../valueObjects/Direction';
 import { PortalPair } from '../world/WorldState';
 import { CollisionGrid } from '../world/CollisionGrid';
+import type { PowerupPoint } from '../../shared/offensivePowerups';
+
+interface PortalMotion {
+  tick: number;
+  departure: PowerupPoint;
+  arrival: PowerupPoint;
+  fraction: number;
+}
+
+export const PORTAL_TRAVEL_FRACTION = 0.5;
 
 interface PortalTrackedEntity {
   tile: TilePosition;
@@ -23,9 +33,17 @@ interface ResolvedPortalContext {
   direction: Direction;
 }
 
+/** Returns the outward heading shared by actor travel and laser routing for an aligned portal pair. */
+export function portalOutwardDirection(source: TilePosition, destination: TilePosition): Direction | undefined {
+  if (source.x === destination.x) return source.y < destination.y ? 'up' : 'down';
+  if (source.y === destination.y) return source.x < destination.x ? 'left' : 'right';
+  return undefined;
+}
+
 export class PortalService {
   private readonly portalPairs = new Map<string, PortalLink>();
   private readonly lastTeleportTick = new WeakMap<object, number>();
+  private readonly teleportMotions = new WeakMap<object, PortalMotion>();
 
   constructor(collisionGrid: CollisionGrid, explicitPortalPairs: PortalPair[] = []) {
     if (explicitPortalPairs.length > 0) {
@@ -72,7 +90,7 @@ export class PortalService {
     const context = this.resolvePortalContext(entity);
     if (!context || this.isDestinationFullyBlocking(context.portalLink, collisionGrid)) return null;
     const safeTileSize = Number.isFinite(tileSize) && tileSize > 0 ? tileSize : 16;
-    return Math.max(0, safeTileSize / 2 - this.resolveOutwardOffset(entity.moved, context.direction));
+    return Math.max(0, safeTileSize * PORTAL_TRAVEL_FRACTION - this.resolveOutwardOffset(entity.moved, context.direction));
   }
 
   getTransition(tile: TilePosition, direction: Direction, collisionGrid: CollisionGrid): TilePosition | null {
@@ -102,6 +120,14 @@ export class PortalService {
     }
 
     const destination = context.portalLink.destination;
+    this.teleportMotions.set(entity, {
+      tick,
+      departure: { x: (entity.tile.x + 0.5) * tileSize + entity.moved.x,
+        y: (entity.tile.y + 0.5) * tileSize + entity.moved.y },
+      arrival: { x: (destination.x + 0.5) * tileSize, y: (destination.y + 0.5) * tileSize },
+      // Local simulation divides actor movement at this portal threshold before collision runs.
+      fraction: 1,
+    });
     entity.tile = { ...destination };
     entity.moved.x = 0;
     entity.moved.y = 0;
@@ -109,14 +135,22 @@ export class PortalService {
     return true;
   }
 
+  /** Returns physical departure and arrival only for an actor's current simulation slice. */
+  getTeleportMotion(entity: object, tick: number): Omit<PortalMotion, 'tick'> | undefined {
+    const motion = this.teleportMotions.get(entity);
+    if (!motion || motion.tick !== tick) return undefined;
+    return { departure: { ...motion.departure }, arrival: { ...motion.arrival }, fraction: motion.fraction };
+  }
+
+  /** Registers both ends with the same outward headings used by weapon travel. */
   private setPortalPair(from: TilePosition, to: TilePosition): void {
     this.portalPairs.set(tileKey(from), {
       destination: { ...to },
-      outwardDirection: this.resolveOutwardDirection(from, to),
+      outwardDirection: portalOutwardDirection(from, to),
     });
     this.portalPairs.set(tileKey(to), {
       destination: { ...from },
-      outwardDirection: this.resolveOutwardDirection(to, from),
+      outwardDirection: portalOutwardDirection(to, from),
     });
   }
 
@@ -131,18 +165,6 @@ export class PortalService {
 
     const current = entity.direction.current;
     return this.isDirection(current) ? current : undefined;
-  }
-
-  private resolveOutwardDirection(source: TilePosition, destination: TilePosition): Direction | undefined {
-    if (source.x === destination.x) {
-      return source.y < destination.y ? 'up' : 'down';
-    }
-
-    if (source.y === destination.y) {
-      return source.x < destination.x ? 'left' : 'right';
-    }
-
-    return undefined;
   }
 
   private resolvePortalContext(entity: PortalTrackedEntity): ResolvedPortalContext | null {
@@ -166,7 +188,7 @@ export class PortalService {
     tileSize: number,
   ): boolean {
     const safeTileSize = Number.isFinite(tileSize) && tileSize > 0 ? tileSize : 16;
-    const threshold = safeTileSize / 2;
+    const threshold = safeTileSize * PORTAL_TRAVEL_FRACTION;
     return this.resolveOutwardOffset(moved, direction) >= threshold;
   }
 

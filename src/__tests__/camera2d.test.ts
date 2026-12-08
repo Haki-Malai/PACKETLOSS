@@ -3,6 +3,37 @@ import { CAMERA } from '../config/constants';
 import { Camera2D } from '../engine/camera';
 
 describe('Camera2D', () => {
+  it('preserves smooth unrestricted follow across edges and shrinking bounds', () => {
+    const camera = new Camera2D({ clampToBounds: false });
+    const target = { x: 8, y: 8 };
+    camera.setBounds(784, 784);
+    camera.setViewport(100, 100);
+    camera.startFollow(target, 0.25, 0.25);
+    camera.snapToFollowTarget();
+    expect(camera.getRenderPosition()).toEqual({ x: -42, y: -42 });
+    target.x += 16;
+    target.y += 16;
+    camera.update();
+    expect(camera.getRenderPosition()).toEqual({ x: -38, y: -38 });
+    camera.setBounds(144, 144, 320, 320);
+    expect(camera.getRenderPosition()).toEqual({ x: -38, y: -38 });
+    camera.update();
+    expect(camera.getRenderPosition()).toEqual({ x: -35, y: -35 });
+  });
+
+  it('clamps a retained subregion at its world-space origin', () => {
+    const camera = new Camera2D();
+    camera.setViewport(100, 100);
+    camera.setZoom(1);
+    camera.setBounds(200, 200, 300, 400);
+    camera.startFollow({ x: 0, y: 0 }, 1, 1);
+    camera.snapToFollowTarget();
+    expect(camera.getRenderPosition()).toEqual({ x: 300, y: 400 });
+    camera.startFollow({ x: 1_000, y: 1_000 }, 1, 1);
+    camera.snapToFollowTarget();
+    expect(camera.getRenderPosition()).toEqual({ x: 400, y: 500 });
+  });
+
   it('snaps to follow target immediately on startup and clamps to bounds', () => {
     const camera = new Camera2D();
     const target = { x: 80, y: 80 };

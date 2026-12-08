@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { ViewTransition, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { IS_DEV } from '../../config/environment';
 import { useEnvironment } from '../../config/EnvironmentContext';
 import { getTutorialLesson, TUTORIAL_LESSONS } from '../tutorial/TutorialLesson';
 import { DebugOverlay, Hud } from './GameOverlays';
 import { MenuInteraction } from './MenuPanel';
 import { MenuScreens } from './MenuScreens';
+import { MultiplayerViewport } from './MultiplayerViewport';
 import { useGameSession, type GameShellOptions } from './useGameSession';
 
 export function GameShell(options: GameShellOptions) {
@@ -24,16 +25,18 @@ export function GameShell(options: GameShellOptions) {
         pause,
     } = session;
     const root = useRef<HTMLDivElement>(null);
-    const surface = useRef<HTMLDivElement>(null);
     const ui = useRef<HTMLElement>(null);
     const menuViewport = useRef<HTMLDivElement>(null);
     const panel = useRef<HTMLDivElement>(null);
-    const playing = state.screen === 'playing';
+    const localPlaying = state.screen === 'playing';
+    const multiplayerPlaying = state.screen === 'multiplayer-playing';
+    const playing = localPlaying || multiplayerPlaying;
+    const developmentLoading = session.developmentMultiplayer && state.screen === 'loading';
     const tutorialPhase = state.tutorial?.phase;
 
     useLayoutEffect(() => {
         if (playing) {
-            const canvas = surface.current?.querySelector('canvas');
+            const canvas = root.current?.querySelector('canvas');
             if (canvas) {
                 canvas.tabIndex = -1;
                 canvas.focus({ preventScroll: true });
@@ -98,7 +101,19 @@ export function GameShell(options: GameShellOptions) {
             if (event.key === 'Escape') {
                 event.preventDefault();
                 if (state.screen === 'paused') resume();
-                else if (['settings', 'help', 'profile', 'mode', 'confirm'].includes(state.screen))
+                else if (
+                    [
+                        'settings',
+                        'help',
+                        'profile',
+                        'mode',
+                        'confirm',
+                        'signup',
+                        'confirm-account',
+                        'login',
+                        'recover',
+                    ].includes(state.screen)
+                )
                     back();
                 else if (state.screen === 'tutorial-complete') exitTutorial();
                 else if (['loading', 'error', 'result'].includes(state.screen)) {
@@ -117,12 +132,6 @@ export function GameShell(options: GameShellOptions) {
                     event.preventDefault();
                     retrySession();
                 }
-            } else if ((event.code === 'Space' || event.key === ' ') && state.screen === 'paused') {
-                const target = event.target as HTMLElement | null;
-                if (target?.closest('button,input,select,textarea,a,[contenteditable="true"]'))
-                    return;
-                event.preventDefault();
-                resume();
             }
         }
         window.addEventListener('keydown', handleKeyDown);
@@ -152,39 +161,50 @@ export function GameShell(options: GameShellOptions) {
             className="game-shell relative h-full w-full"
             data-menu-motion={store.getMotion()}
         >
-            <div ref={surface} inert={!playing} className="absolute inset-0">
+            <div inert={!localPlaying} hidden={!state.hasGame} className="absolute inset-0">
                 <div id="packet-scene" className="absolute inset-0" />
-                {state.ready && <Hud onPause={pause} />}
+                {state.ready && <Hud hidden={!localPlaying} onPause={pause} gameState={state.gameState}
+                    onActivatePowerup={state.tutorialLesson ? undefined : session.activatePowerup} />}
             </div>
+            {multiplayerPlaying && <MultiplayerViewport session={session} />}
+            {developmentLoading && (
+                <p className="packet-copy absolute inset-0 flex items-center justify-center" role="status">
+                    {session.multiplayer.message || session.account.state.message || 'Starting Battle Royale with bots…'}
+                </p>
+            )}
             <MenuInteraction value={claimPause}>
                 <section
                     ref={ui}
-                    className="packet-ui absolute inset-0 overflow-hidden"
+                    className="packet-ui packet-presence absolute inset-0 overflow-hidden"
                     aria-label="Game menu"
-                    hidden={playing}
+                    hidden={playing || developmentLoading}
+                    inert={playing || developmentLoading}
                     data-screen={state.screen}
                     data-backdrop={state.hasGame ? 'scene' : 'title'}
                     onPointerDownCapture={claimPause}
                 >
                     <Ambient />
-                    <div
-                        ref={menuViewport}
-                        className="packet-menu-viewport absolute inset-0 flex overflow-y-auto"
-                    >
-                        <MenuScreens
-                            key={state.screen}
-                            session={session}
-                            panelRef={panel}
-                            rootRef={root}
-                        />
-                    </div>
+                    <ViewTransition default="none" update="packet-crossfade">
+                        <div
+                            ref={menuViewport}
+                            className="packet-menu-viewport absolute inset-0 flex overflow-y-auto"
+                        >
+                            <MenuScreens
+                                key={state.screen}
+                                session={session}
+                                panelRef={panel}
+                                rootRef={root}
+                            />
+                        </div>
+                    </ViewTransition>
                 </section>
             </MenuInteraction>
             <aside
-                className="packet-tutorial-objective absolute flex flex-col gap-2"
+                className="packet-tutorial-objective packet-presence absolute flex flex-col gap-2"
                 role="status"
                 aria-live="polite"
-                hidden={!playing || !lesson}
+                aria-hidden={!localPlaying || !lesson}
+                hidden={!localPlaying || !lesson}
             >
                 {lesson && (
                     <>
@@ -197,7 +217,7 @@ export function GameShell(options: GameShellOptions) {
                     </>
                 )}
             </aside>
-            {IS_DEV && isDev && state.ready && session.debug && (
+            {IS_DEV && isDev && localPlaying && state.ready && session.debug && (
                 <DebugOverlay store={session.debug} />
             )}
         </div>

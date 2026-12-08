@@ -105,7 +105,9 @@ describe('title wordmark lifecycle', () => {
         browser = Object.assign(new EventTarget(), {
             devicePixelRatio: 2.5,
             matchMedia: () => preference,
-            requestAnimationFrame: vi.fn(),
+            requestAnimationFrame: vi.fn((callback: FrameRequestCallback) =>
+                setTimeout(() => callback(performance.now()), 16)),
+            cancelAnimationFrame: clearTimeout,
         });
         vi.stubGlobal('document', document);
         vi.stubGlobal('window', browser);
@@ -254,6 +256,7 @@ describe('title wordmark lifecycle', () => {
         vi.advanceTimersToNextTimer();
         expect(Date.now() - startedAt).toBeGreaterThanOrEqual(5000);
         expect(Date.now() - startedAt).toBeLessThanOrEqual(9000);
+        vi.advanceTimersByTime(16);
         const dimmed = readGlyphBrightness();
         expect(dimmed.filter((glyph, index) => glyph.fill !== initial[index].fill)).toHaveLength(1);
         expect(dimmed[3].fill).toBeLessThan(initial[3].fill);
@@ -262,15 +265,19 @@ describe('title wordmark lifecycle', () => {
         for (const [index, glyph] of dimmed.entries()) {
             if (index !== 3) expect(glyph).toEqual(initial[index]);
         }
-        vi.advanceTimersByTime(110);
+        vi.advanceTimersByTime(48);
+        const darkest = readGlyphBrightness()[3].fill;
+        expect(darkest).toBeLessThan(dimmed[3].fill);
+        vi.advanceTimersByTime(48);
+        expect(readGlyphBrightness()[3].fill).toBeGreaterThan(darkest);
+        vi.advanceTimersByTime(100);
         expect(readGlyphBrightness()).toEqual(initial);
-        expect(boundary.renderer.render).toHaveBeenCalledTimes(3);
+        const renders = boundary.renderer.render.mock.calls.length;
         expect(boundary.renderer.setDrawingBufferSize).toHaveBeenCalledOnce();
-        expect(browser.requestAnimationFrame).not.toHaveBeenCalled();
         expect(vi.getTimerCount()).toBe(1);
         dispose();
         vi.advanceTimersByTime(20000);
-        expect(boundary.renderer.render).toHaveBeenCalledTimes(3);
+        expect(boundary.renderer.render).toHaveBeenCalledTimes(renders);
         expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -310,6 +317,7 @@ describe('title wordmark lifecycle', () => {
             },
         ]) {
             vi.advanceTimersToNextTimer();
+            vi.advanceTimersByTime(16);
             expect(readGlyphBrightness()).not.toEqual(initial);
             toggle(true);
             expect(readGlyphBrightness()).toEqual(initial);
@@ -337,6 +345,7 @@ describe('title wordmark lifecycle', () => {
             throw new Error('Blink rendering failed');
         });
         vi.advanceTimersToNextTimer();
+        vi.advanceTimersByTime(16);
         expect(unavailable).toHaveBeenCalledOnce();
         expect(vi.getTimerCount()).toBe(0);
         expect(host.children).toEqual([fallback]);

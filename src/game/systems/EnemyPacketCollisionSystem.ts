@@ -4,12 +4,11 @@ import {
   PACKET_DEATH_RECOVERY,
   SPEED,
 } from '../../config/constants';
-import { getGameState, loseLife } from '../../state/gameState';
 import { awardScore } from './awardScore';
 import { EnemyEntity } from '../domain/entities/EnemyEntity';
 import { CollisionBody } from '../domain/valueObjects/CollisionBody';
 import { EnemyCollisionCandidate, findFirstCollision } from '../domain/services/EnemyPacketCollisionService';
-import { clearEnemyScaredWindow } from '../domain/services/EnemyScaredStateService';
+import { defeatEnemy } from '../domain/services/EnemyDefeatService';
 import { MovementRules } from '../domain/services/MovementRules';
 import { WorldState } from '../domain/world/WorldState';
 import { ENEMY_EAT_DURATION_MS } from '../shared/enemyEating';
@@ -22,6 +21,7 @@ export class EnemyPacketCollisionSystem {
     private readonly movementRules: MovementRules,
     _defaultEnemySpeed: number = SPEED.enemy,
     private readonly onPacketRespawn?: () => void,
+    private readonly onPacketDeath?: () => void,
   ) {}
 
   /** Resolves collisions and advances death timing using scaled simulation time. */
@@ -34,7 +34,7 @@ export class EnemyPacketCollisionSystem {
     if (this.world.packet.deathAnimationRemainingMs > 0) {
       this.world.packet.deathAnimationRemainingMs = Math.max(0, this.world.packet.deathAnimationRemainingMs - elapsed);
       if (this.world.packet.deathAnimationRemainingMs === 0) {
-        if (getGameState().lives === 0) this.world.outcome = 'lost';
+        if (this.world.gameState.getSnapshot().lives === 0) this.world.outcome = 'lost';
         else this.respawnPacket();
       }
       return;
@@ -62,7 +62,7 @@ export class EnemyPacketCollisionSystem {
     }
 
     if (collision.outcome === 'packet-hit') {
-      this.applyPacketHitOutcome();
+      this.hitPacket();
       return;
     }
 
@@ -72,12 +72,14 @@ export class EnemyPacketCollisionSystem {
 
   destroy(): void {}
 
-  /** Starts Packet death and drops any movement distance deferred at the contact boundary. */
-  private applyPacketHitOutcome(): void {
-    loseLife();
+  /** Starts one death from an accepted enemy or weapon hit, discarding deferred movement at contact. */
+  hitPacket(): void {
+    if (!this.world.isMoving || this.world.outcome || this.world.packet.deathAnimationRemainingMs > 0) return;
+    this.world.gameState.loseLife();
     this.movementRules.discardPendingDistance(this.world.packet);
     this.world.packet.enemyEatRemainingMs = 0;
     this.world.packet.deathAnimationRemainingMs = PACKET_DEATH_ANIMATION.durationMs;
+    this.onPacketDeath?.();
   }
 
   /** Restores the Packet after a nonfinal death, then resets enemies through the owning composition. */
@@ -106,15 +108,7 @@ export class EnemyPacketCollisionSystem {
     awardScore(this.world, baseScore);
     this.world.enemyEatChainCount += 1;
 
-    this.world.enemiesExitingJail.delete(enemy);
-    this.movementRules.discardPendingDistance(enemy);
-    clearEnemyScaredWindow(this.world, enemy);
-    enemy.speed = enemy.baseSpeed;
-    enemy.state.free = false;
-    enemy.state.soonFree = false;
-    enemy.state.dead = true;
-    enemy.state.animation = 'default';
-    enemy.eatenElapsedMs = 0;
+    defeatEnemy(this.world, this.movementRules, enemy, 'contact');
     this.world.packet.enemyEatRemainingMs = ENEMY_EAT_DURATION_MS;
   }
 
